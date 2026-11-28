@@ -103,15 +103,24 @@ def open_settings():
 
 def companion_shortcut():
     """Raccourci « Browz Forever Companion » sur le bureau (remplace l'ancien « Browz Forever - reglages »)."""
+    import shutil
     import subprocess
     exe = sys.executable.replace("'", "''")
+    # icône posée à côté de l'exe : un raccourci qui pointe vers un .ico s'affiche tout de suite (avec l'exe,
+    # Windows garde souvent l'ancienne icône en cache)
+    ico = os.path.join(HERE, "browz.ico")
+    try:
+        shutil.copyfile(os.path.join(RES_DIR, "browz.ico"), ico)
+    except OSError:
+        ico = sys.executable
+    icon = (ico if ico.endswith(".ico") else ico + ",0").replace("'", "''")
     ps = ("$d=[Environment]::GetFolderPath('Desktop'); "
           "Get-ChildItem -LiteralPath $d -Filter 'Browz Forever - r*glages.lnk' | Remove-Item -ErrorAction SilentlyContinue; "
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); "
-          "$s.TargetPath='%s'; $s.Arguments='--config'; $s.WorkingDirectory='%s'; $s.IconLocation='%s,0'; "
+          "$s.TargetPath='%s'; $s.Arguments='--config'; $s.WorkingDirectory='%s'; $s.IconLocation='%s'; "
           "$s.Description='Browz Forever Companion : réglages et état du client'; $s.Save(); "
           "Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue"
-          % (exe, HERE.replace("'", "''"), exe))
+          % (exe, HERE.replace("'", "''"), icon))
     try:
         subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=60)
@@ -1232,8 +1241,8 @@ def main():
     if FROZEN and not opened and not configured(cfg):
         open_settings()           # première fois : la fenêtre s'ouvre, le client tourne déjà derrière
     state = load_json(STATE_PATH, {})
-    if FROZEN and state.get("raccourcis") != 1:
-        state["raccourcis"] = 1
+    if FROZEN and state.get("raccourcis") != 2:
+        state["raccourcis"] = 2
         companion_shortcut()
     state["maj_t"] = time.time()      # la vérification de mise à jour vient d'être faite au démarrage
     state.pop("lire_journal_depuis_debut", None)
