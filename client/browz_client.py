@@ -797,7 +797,7 @@ def write_inbox(wow, inbox, state):
         with open(toc, "w", encoding="utf-8") as f:
             f.write("## Interface: 16001\n## Title: Browz Forever (boîte de réception)\n"
                     "## Notes: Écrit par le client pont : demandes et commandes faites sur Discord. Ne pas modifier.\n"
-                    "## Author: Bellock (Guillaume Clerc)\nInbox.lua\n")
+                    "## Author: Bellock (Guillaume Clerc)\n## IconTexture: Interface\\Icons\\Achievement_GuildPerk_MobileBanking\nInbox.lua\n")
         log("Addon « BrowzForever_Inbox » créé : redémarre complètement le jeu une fois pour qu'il le voie.")
         state.pop("inbox_body", None)
     tmp = path + ".tmp"

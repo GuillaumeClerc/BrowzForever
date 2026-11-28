@@ -34,6 +34,7 @@ local function clean(s) return (tostring(s or ""):gsub("[%^;,~|#@]", " "):sub(1,
 local function short(name) return (tostring(name or "?"):gsub("%-.*$", "")) end
 local function me() return BF.MyName() end
 local function money(c) return BF.Money(c or 0) end
+local function bagCount(id) return (C_Item.GetItemCount and C_Item.GetItemCount(id, false)) or 0 end
 
 -- Format : 1^id^demandeur^heure^métier^recette^quantité^explication^statut^artisan^commission^dernière modif^note
 function Ord.Serialize(o)
@@ -57,6 +58,7 @@ function Ord.OnChange(fn) listeners[#listeners + 1] = fn end
 local function store(o)
   local cur = db()[o.id]
   if cur and (cur.upd or 0) >= (o.upd or 0) then return false end
+  if cur and cur.made and o.status == "prise" then o.made = cur.made end   -- compteur local de fabrication
   db()[o.id] = o
   for id, x in pairs(db()) do
     if FINAL[x.status] and GetServerTime() - (x.upd or 0) > 30 * DAY then db()[id] = nil end
@@ -241,8 +243,9 @@ function Ord.Take(o, fee)
 end
 function Ord.AcceptFee(o) update(o, "prise") end
 function Ord.RefuseFee(o) update(o, "ouverte", { crafter = false, fee = 0, note = false }) end
-function Ord.GiveUp(o) update(o, "ouverte", { crafter = false, fee = 0, note = false }) end
+function Ord.GiveUp(o) o.made = nil; update(o, "ouverte", { crafter = false, fee = 0, note = false }) end
 function Ord.Crafted(o)
+  o.made = nil
   update(o, (o.fee or 0) > 0 and "fabriquee" or "payee")   -- sans commission : directement à livrer
 end
 function Ord.Paid(o) update(o, "payee") end
@@ -451,6 +454,201 @@ StaticPopupDialogs["BROWZFOREVER_COMMISSION"] = {
   timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
+-- Fabrication : validée par le jeu, pas sur parole ----------------------------------------------------
+-- Chaque craft réussi de la recette (UNIT_SPELLCAST_SUCCEEDED : l'identifiant de recette EST le sort) compte ;
+-- quand la quantité est atteinte, la commande passe toute seule à « fabriquée ». Si l'objet est déjà dans les sacs
+-- (fabriqué avant, ou acheté), « Craft fait » reste possible.
+local function remaining(o) return math.max(0, (o.qty or 1) - (o.made or 0)) end
+function Ord.HasCrafted(o)
+  local item = Craft.CraftedItem(o.prof, o.recipe)
+  return item ~= nil and bagCount(item) >= (o.qty or 1)
+end
+function Ord.Remaining(o) return remaining(o) end
+
+function Ord.Craft(o)
+  local T = C_TradeSkillUI
+  local left = remaining(o)
+  if left <= 0 then Ord.Crafted(o); return end
+  local missing = {}
+  for _, g in ipairs(Craft.Reagents(o.prof, o.recipe)) do
+    local need, have = g.n * left, bagCount(g.id)
+    if have < need then missing[#missing + 1] = ("%d × %s"):format(need - have, itemName(g.id)) end
+  end
+  if #missing > 0 then
+    BF.Print("Il te manque dans les sacs : " .. table.concat(missing, ", ") ..
+      " (« Demander les composants » pour ceux qui sont en BDG).")
+  end
+  local open = false
+  if T and T.IsTradeSkillReady and T.IsTradeSkillReady() and not (T.IsTradeSkillLinked and T.IsTradeSkillLinked()) then
+    local ok, base = pcall(T.GetBaseProfessionInfo)
+    open = ok and base ~= nil and base.professionID == o.prof
+  end
+  if not open then
+    local opened = (T and T.OpenRecipe and pcall(T.OpenRecipe, o.recipe)) or (T and T.OpenTradeSkill and pcall(T.OpenTradeSkill, o.prof))
+    BF.Print(opened and "Fenêtre de métier ouverte : reclique « Fabriquer », ou « Créer » dans la fenêtre du jeu."
+      or ("Ouvre ta fenêtre de %s et fabrique « %s » : la commande se valide toute seule.")
+        :format(Craft.PROF_NAMES[o.prof] or "métier", Craft.RecipeName(o.prof, o.recipe)))
+    return
+  end
+  if #missing > 0 then return end
+  if T.CraftRecipe and pcall(T.CraftRecipe, o.recipe, left) then return end
+  BF.Print("Lance le craft avec « Créer » dans la fenêtre de métier : la commande se valide toute seule.")
+end
+
+local castFrame = CreateFrame("Frame")
+castFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+castFrame:SetScript("OnEvent", function(_, _, _, _, spellID)
+  if not BF.active or not spellID then return end
+  for _, o in pairs(db()) do
+    if o.crafter == me() and o.status == "prise" and o.recipe == spellID then
+      o.made = (o.made or 0) + 1
+      if o.made >= (o.qty or 1) then
+        BF.Print(("« %s » fabriquée pour %s : %s"):format(Ord.Name(o), short(o.who),
+          (o.fee or 0) > 0 and "en attente de sa commission, puis livre-la." or "livre-la (boîte aux lettres ou échange)."))
+        Ord.Crafted(o)
+      else
+        BF.Print(("« %s » : %d/%d fabriqué(s)."):format(Craft.RecipeName(o.prof, o.recipe), o.made, o.qty or 1))
+        changed()
+      end
+      return
+    end
+  end
+end)
+
+-- Boutons d'une commande selon mon rôle et l'étape : { b1 = {texte, fn}, b2 = …, b3 = … }
+local function actionsFor(o)
+  local a, s = {}, o.status
+  local mine, crafting = o.who == me(), o.crafter == me()
+  if mine then
+    if s == "proposee" then
+      a.b1 = { "Accepter", function() Ord.AcceptFee(o) end }
+      a.b2 = { "Refuser", function() Ord.RefuseFee(o) end }
+    elseif not FINAL[s] and s ~= "payee" then
+      a.b1 = { "Annuler", function() Ord.Cancel(o) end }
+    end
+    if s == "fabriquee" and (o.fee or 0) > 0 then
+      a.b3 = { "Payer (boîte aux lettres)", function()
+        BF.Print(("Va à la boîte aux lettres : le courrier de %s pour %s sera prêt tout seul."):format(money(o.fee), short(o.crafter)))
+      end }
+    end
+  elseif crafting then
+    if s == "prise" then
+      if Ord.HasCrafted(o) then
+        a.b1 = { "Craft fait", function() Ord.Crafted(o) end }
+      else
+        a.b1 = { ("Fabriquer (%d/%d)"):format(o.made or 0, o.qty or 1), function() Ord.Craft(o) end }
+      end
+      a.b2 = { "Abandonner", function() Ord.GiveUp(o) end }
+      a.b3 = { "Demander les composants", function() Ord.RequestComponents(o) end }
+    elseif s == "proposee" then
+      a.b2 = { "Retirer l'offre", function() Ord.GiveUp(o) end }
+    elseif s == "payee" then
+      a.b3 = { "Livrer (boîte aux lettres)", function()
+        BF.Print(("Va à la boîte aux lettres : le courrier pour %s sera prêt tout seul."):format(short(o.who)))
+      end }
+    end
+  elseif s == "ouverte" and Craft.CanCraft(me(), o.prof, o.recipe) then
+    a.b1 = { "Je m'en charge", function() StaticPopup_Show("BROWZFOREVER_COMMISSION", Ord.Name(o), nil, o) end }
+  end
+  if BF.IsOfficer() and s == "validation" then
+    a.b1 = { "Valider", function() update(o, (o.fee or 0) > 0 and "proposee" or "prise") end }
+    a.b2 = { "Refuser", function() update(o, "ouverte", { crafter = false, fee = 0, note = false }) end }
+  elseif BF.IsOfficer() and not mine and not crafting and not FINAL[s] then
+    a.b2 = { "Annuler (officier)", function() Ord.Cancel(o) end }
+  end
+  return a
+end
+Ord.ActionsFor = actionsFor
+
+-- Fenêtre d'une commande (clic dans la liste) : à droite de Browz Forever, icônes et infobulles ----------
+local ov = CreateFrame("Frame", "BrowzForeverOrderView", UIParent, "BasicFrameTemplateWithInset")
+ov:SetSize(340, 480); ov:SetPoint("CENTER"); ov:SetFrameStrata("DIALOG"); ov:Hide()
+ov:SetMovable(true); ov:EnableMouse(true); ov:RegisterForDrag("LeftButton"); ov:SetClampedToScreen(true)
+ov:SetScript("OnDragStart", ov.StartMoving); ov:SetScript("OnDragStop", ov.StopMovingOrSizing)
+tinsert(UISpecialFrames, "BrowzForeverOrderView")
+ov.title = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); ov.title:SetPoint("TOP", 0, -5)
+ov.title:SetText("Commande de craft")
+ov.icon = Craft.ItemButton(ov, 44); ov.icon:SetPoint("TOPLEFT", 16, -34)
+ov.name = ov:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+ov.name:SetPoint("TOPLEFT", ov.icon, "TOPRIGHT", 10, -2); ov.name:SetPoint("RIGHT", -14, 0); ov.name:SetJustifyH("LEFT")
+ov.sub = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+ov.sub:SetPoint("TOPLEFT", ov.name, "BOTTOMLEFT", 0, -4); ov.sub:SetPoint("RIGHT", -14, 0); ov.sub:SetJustifyH("LEFT")
+ov.info = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+ov.info:SetPoint("TOPLEFT", 18, -88); ov.info:SetPoint("RIGHT", -16, 0)
+ov.info:SetJustifyH("LEFT"); ov.info:SetJustifyV("TOP"); ov.info:SetSpacing(3)
+ov.cLabel = ov:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+ov.cLabel:SetPoint("TOPLEFT", ov.info, "BOTTOMLEFT", 0, -12); ov.cLabel:SetText("Composants")
+ov.cHint = ov:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); ov.cHint:SetPoint("LEFT", ov.cLabel, "RIGHT", 8, 0)
+ov.cHint:SetText("(il en faut · en BDG · dans tes sacs)")
+ov.comps = {}
+for i = 1, 8 do
+  local col, line = (i - 1) % 2, math.floor((i - 1) / 2)
+  local b = Craft.ItemButton(ov, 28)
+  b:SetPoint("TOPLEFT", ov.cLabel, "BOTTOMLEFT", col * 156, -8 - line * 34)
+  b.label = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  b.label:SetPoint("TOPLEFT", b, "TOPRIGHT", 6, -1); b.label:SetWidth(118); b.label:SetJustifyH("LEFT"); b.label:SetWordWrap(false)
+  b.stock = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.stock:SetPoint("BOTTOMLEFT", b, "BOTTOMRIGHT", 6, 1)
+  b:Hide(); b.label:Hide(); b.stock:Hide()
+  ov.comps[i] = b
+end
+ov.b1 = CreateFrame("Button", nil, ov, "UIPanelButtonTemplate"); ov.b1:SetSize(140, 24); ov.b1:SetPoint("BOTTOMRIGHT", -14, 12)
+ov.b2 = CreateFrame("Button", nil, ov, "UIPanelButtonTemplate"); ov.b2:SetSize(140, 24); ov.b2:SetPoint("RIGHT", ov.b1, "LEFT", -6, 0)
+ov.b3 = CreateFrame("Button", nil, ov, "UIPanelButtonTemplate"); ov.b3:SetSize(286, 24); ov.b3:SetPoint("BOTTOMRIGHT", ov.b1, "TOPRIGHT", 0, 4)
+
+local function fillView()
+  local o = ov.id and db()[ov.id]
+  if not o then ov:Hide(); return end
+  ov.icon:SetRecipe(o.prof, o.recipe)
+  ov.name:SetText(Ord.Name(o))
+  local L = Craft.Lib()
+  ov.sub:SetText(("%s · niveau %s · %s"):format(Craft.PROF_NAMES[o.prof] or o.prof,
+    (L and L:GetRequiredSkill(o.prof, o.recipe)) or "?", Craft.CategoryOf(o.prof, o.recipe)))
+  local lines = {
+    "Statut : " .. Ord.StatusText(o),
+    ("Quantité : |cffffffff%d|r"):format(o.qty or 1),
+    ("Demandée par |cffffffff%s|r le %s"):format(short(o.who), date("%d/%m à %H:%M", o.t)),
+  }
+  if o.crafter then lines[#lines + 1] = "Artisan : |cffffffff" .. short(o.crafter) .. "|r" end
+  if (o.fee or 0) > 0 then lines[#lines + 1] = "Commission : " .. money(o.fee) end
+  if o.crafter == me() and o.status == "prise" then
+    lines[#lines + 1] = ("Fabriqué : |cffffffff%d / %d|r (compté tout seul à chaque craft)"):format(o.made or 0, o.qty or 1)
+  end
+  if o.why then lines[#lines + 1] = "|cffffd100Explication :|r " .. o.why end
+  if o.note then lines[#lines + 1] = "|cffff9933" .. o.note .. "|r" end
+  ov.info:SetText(table.concat(lines, "\n"))
+  local list = Ord.Components(o)
+  for i, b in ipairs(ov.comps) do
+    local c = list[i]
+    if c then
+      b:SetItem(c.id, c.n); b.label:SetText(itemName(c.id))
+      b.stock:SetText(("%s%d|r |cff999999· BDG %d · sacs %d|r"):format(c.bank >= c.n and "|cff33ff33" or "|cffff5555", c.n, c.bank, bagCount(c.id)))
+      b:Show(); b.label:Show(); b.stock:Show()
+    else b:Hide(); b.label:Hide(); b.stock:Hide() end
+  end
+  local a = actionsFor(o)
+  for _, k in ipairs({ "b1", "b2", "b3" }) do
+    local act, btn = a[k], ov[k]
+    if act then btn:SetText(act[1]); btn:SetScript("OnClick", function() act[2](); C_Timer.After(0.2, fillView) end); btn:Show()
+    else btn:Hide() end
+  end
+end
+
+function Ord.OpenView(o)
+  if not o then return end
+  if _G.BrowzForeverOrderNew then _G.BrowzForeverOrderNew:Hide() end
+  ov.id = o.id
+  ov:ClearAllPoints()
+  local main = BF.MainFrame
+  if main and main:IsShown() then ov:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0) else ov:SetPoint("CENTER") end
+  fillView()
+  ov:Show()
+end
+Ord.OnChange(function() if ov:IsShown() then fillView() end end)
+local ovBags = CreateFrame("Frame")
+ovBags:RegisterEvent("BAG_UPDATE_DELAYED")
+ovBags:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+ovBags:SetScript("OnEvent", function() if ov:IsShown() then fillView() end end)
+
 -- Vue « Commandes » dans l'onglet Craft ------------------------------------------------------------
 local panel = BF.CraftPanel
 if not panel or not Craft.RecipesView then return end
@@ -508,13 +706,17 @@ local b1 = CreateFrame("Button", nil, view, "UIPanelButtonTemplate"); b1:SetSize
 local b2 = CreateFrame("Button", nil, view, "UIPanelButtonTemplate"); b2:SetSize(110, 22); b2:SetPoint("RIGHT", b1, "LEFT", -6, 0)
 local b3 = CreateFrame("Button", nil, view, "UIPanelButtonTemplate"); b3:SetSize(190, 22); b3:SetPoint("BOTTOMRIGHT", b1, "TOPRIGHT", 0, 4)
 
+local history = false   -- false : commandes en cours ; true : historique (livrées, annulées)
 local function visible(o)
   if FINAL[o.status] then
-    return (o.who == me() or o.crafter == me()) and GetServerTime() - (o.upd or 0) < 7 * DAY
+    return history and (o.who == me() or o.crafter == me() or BF.IsOfficer()) and GetServerTime() - (o.upd or 0) < 30 * DAY
   end
+  if history then return false end
   if o.status == "ouverte" then return o.who == me() or Craft.CanCraft(me(), o.prof, o.recipe) or BF.IsOfficer() end
   return true
 end
+local histBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
+histBtn:SetSize(110, 20); histBtn:SetPoint("TOPRIGHT", -140, -30)
 
 local function setButton(b, text, fn)
   if text then b:SetText(text); b:SetScript("OnClick", fn); b:Show() else b:Hide() end
@@ -557,41 +759,11 @@ local function showDetail()
   end
   dText:SetText(table.concat(lines, "\n"))
 
-  -- boutons selon le rôle et l'étape
-  local s = o.status
-  if mine then
-    if s == "proposee" then
-      setButton(b1, "Accepter", function() Ord.AcceptFee(o) end)
-      setButton(b2, "Refuser", function() Ord.RefuseFee(o) end)
-    elseif s ~= "livree" and s ~= "annulee" and s ~= "payee" then
-      setButton(b1, "Annuler", function() Ord.Cancel(o) end)
-    end
-    if s == "fabriquee" and (o.fee or 0) > 0 then
-      setButton(b3, "Payer (boîte aux lettres)", function()
-        BF.Print(("Va à la boîte aux lettres : le courrier de %s pour %s sera prêt."):format(money(o.fee), short(o.crafter)))
-      end)
-    end
-  elseif crafting then
-    if s == "prise" then
-      setButton(b1, "Craft fait", function() Ord.Crafted(o) end)
-      setButton(b2, "Abandonner", function() Ord.GiveUp(o) end)
-      setButton(b3, "Demander les composants", function() Ord.RequestComponents(o) end)
-    elseif s == "proposee" then
-      setButton(b2, "Retirer l'offre", function() Ord.GiveUp(o) end)
-    elseif s == "payee" then
-      setButton(b3, "Livrer (boîte aux lettres)", function()
-        BF.Print(("Va à la boîte aux lettres : le courrier pour %s sera prêt."):format(short(o.who)))
-      end)
-    end
-  elseif s == "ouverte" and Craft.CanCraft(me(), o.prof, o.recipe) then
-    setButton(b1, "Je m'en charge", function() StaticPopup_Show("BROWZFOREVER_COMMISSION", Ord.Name(o), nil, o) end)
-  end
-  if BF.IsOfficer() and s == "validation" then
-    setButton(b1, "Valider", function() update(o, (o.fee or 0) > 0 and "proposee" or "prise") end)
-    setButton(b2, "Refuser", function() update(o, "ouverte", { crafter = false, fee = 0, note = false }) end)
-  elseif BF.IsOfficer() and not mine and not crafting and not FINAL[s] then
-    setButton(b2, "Annuler (officier)", function() Ord.Cancel(o) end)
-  end
+  -- boutons selon le rôle et l'étape (les mêmes que dans la fenêtre de la commande)
+  local acts = actionsFor(o)
+  if acts.b1 then setButton(b1, acts.b1[1], acts.b1[2]) end
+  if acts.b2 then setButton(b2, acts.b2[1], acts.b2[2]) end
+  if acts.b3 then setButton(b3, acts.b3[1], acts.b3[2]) end
 end
 
 local function refresh()
@@ -606,18 +778,24 @@ local function refresh()
       local item = Craft.CraftedItem(o.prof, o.recipe)
       row.icon:SetTexture((item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(item)) or 134400)
       row.top:SetText(Ord.Name(o))
-      row.bot:SetText(("%s · %s%s"):format(Ord.StatusText(o), short(o.who), o.crafter and (" → " .. short(o.crafter)) or ""))
+      row.bot:SetText(("%s · %s%s"):format(Ord.StatusText(o), short(o.who), o.crafter and (" » " .. short(o.crafter)) or ""))
       row.sel:SetShown(selected == o.id)
       row:Show()
     else row:Hide() end
   end
-  if #list == 0 then hint:SetText("Aucune commande pour l'instant.") else hint:SetText("Ouvertes, en cours, et tes commandes terminées récentes") end
+  local nHist = #Ord.List(function(x) return FINAL[x.status] and (x.who == me() or x.crafter == me() or BF.IsOfficer())
+    and GetServerTime() - (x.upd or 0) < 30 * DAY end)
+  histBtn:SetText(history and "En cours" or ("Historique (%d)"):format(nHist))
+  title:SetText(history and "Historique des commandes" or "Commandes de craft")
+  if #list == 0 then hint:SetText(history and "Rien de terminé ces 30 derniers jours." or "Aucune commande en cours.")
+  else hint:SetText(history and "Livrées et annulées, 30 derniers jours (clic : détail)" or "Ouvertes et en cours (clic : détail)") end
   showDetail()
 end
 Ord.Refresh = refresh
+histBtn:SetScript("OnClick", function() history = not history; selected = nil; scroll:SetValue(0); refresh() end)
 
 for _, row in ipairs(rows) do
-  row:SetScript("OnClick", function(self) selected = self.id; refresh() end)
+  row:SetScript("OnClick", function(self) selected = self.id; refresh(); Ord.OpenView(db()[self.id]) end)
 end
 scroll:SetScript("OnValueChanged", refresh)
 view:EnableMouseWheel(true)
@@ -636,7 +814,6 @@ end)
 BF.commands["commandes"] = function() Ord.ShowOrders() end
 
 -- Courrier : paiement de la commission (demandeur) et livraison (artisan) ---------------------------
-local function bagCount(id) return (C_Item.GetItemCount and C_Item.GetItemCount(id, false)) or 0 end
 local prepared   -- { o = commande, kind = "pay" | "deliver" }
 
 local function prepareMail()

@@ -2,4 +2,5 @@
 ## Title: Browz Forever (boîte de réception)
 ## Notes: Écrit par le client pont : demandes et commandes faites sur Discord. Ne pas modifier.
 ## Author: Bellock (Guillaume Clerc)
+## IconTexture: Interface\Icons\Achievement_GuildPerk_MobileBanking
 Inbox.lua
