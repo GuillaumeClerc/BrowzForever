@@ -10,6 +10,20 @@ echo Fabrication de BrowzClient.exe...
 py -m PyInstaller --onefile --noconsole --clean --name BrowzClient browz_client.py
 if errorlevel 1 goto err
 copy /y "dist\BrowzClient.exe" "BrowzClient.exe" >nul
+if errorlevel 1 (
+  echo.
+  echo ERREUR : impossible de remplacer BrowzClient.exe dans ce dossier. Il est sans doute ouvert :
+  echo ferme-le dans le Gestionnaire des taches, puis relance ce fichier.
+  pause
+  exit /b 1
+)
+fc /b "dist\BrowzClient.exe" "BrowzClient.exe" >nul
+if errorlevel 1 (
+  echo.
+  echo ERREUR : BrowzClient.exe n a pas ete remplace par la nouvelle version. Relance ce fichier.
+  pause
+  exit /b 1
+)
 rmdir /s /q build 2>nul
 del /q BrowzClient.spec 2>nul
 if exist "signature_privee.json" (
