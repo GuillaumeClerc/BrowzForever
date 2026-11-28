@@ -221,25 +221,40 @@ BF.commands["craft"] = function() BF.OpenMain("craft") end
 BF.commands["liaison"] = function() BF.OpenMain("liaison") end
 BF.commands["aide"] = function()
   BF.Print("|cffffd100/browz|r : ouvrir/fermer la fenêtre · |cffffd100/browz bdg|r · |cffffd100/browz liaison|r · " ..
-    "|cffffd100/browz lien|r (lien du client pont) · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
+    "|cffffd100/browz lien|r (lien de l'addon) · |cffffd100/browz client|r (lien du client pont) · |cffffd100/browz commandes|r · |cffffd100/browz recettes|r · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
 end
 
--- Lien du client pont (à copier avec Ctrl+C) -------------------------------------------------
+-- Liens à copier (Ctrl+C) : l'addon sur CurseForge (pour les nouveaux membres) et le client pont (GitHub) ----
+BF.ADDON_URL = "https://www.curseforge.com/wow/addons/browz-forever-addon"
 BF.DOWNLOAD_URL = "https://github.com/GuillaumeClerc/BrowzForever"
+local function popupBox(self)
+  return self.editBox or self.EditBox or (self.GetEditBox and self:GetEditBox())
+end
 StaticPopupDialogs["BROWZFOREVER_LIEN"] = {
-  text = "Browz Forever — lien du client (pont)\nPour les membres qui veulent faire tourner le pont (lien avec Discord).\n(Ctrl+C pour copier, puis colle-le dans ton navigateur)",
+  text = "%s\n(Ctrl+C pour copier, puis colle-le dans ton navigateur ou sur Discord)",
   button1 = CLOSE or "Fermer",
-  hasEditBox = true, editBoxWidth = 320,
-  OnShow = function(self)
-    local eb = self.editBox or self.EditBox or (self.GetEditBox and self:GetEditBox())
-    if eb then eb:SetText(BF.DOWNLOAD_URL); eb:SetFocus(); eb:HighlightText() end
+  hasEditBox = true, editBoxWidth = 360,
+  OnShow = function(self, url)
+    local eb = popupBox(self)
+    if eb then eb:SetText(url or self.data or ""); eb:SetFocus(); eb:HighlightText() end
   end,
-  EditBoxOnTextChanged = function(eb) if eb:GetText() ~= BF.DOWNLOAD_URL then eb:SetText(BF.DOWNLOAD_URL); eb:HighlightText() end end,
-  EditBoxOnEscapePressed = function(eb) eb:GetParent():Hide() end,
+  EditBoxOnTextChanged = function(eb)
+    local p = eb:GetParent()
+    while p and not p.which and p.GetParent do p = p:GetParent() end
+    local url = p and p.data
+    if url and eb:GetText() ~= url then eb:SetText(url); eb:HighlightText() end
+  end,
+  EditBoxOnEscapePressed = function(eb) local p = eb:GetParent(); while p and not p.which and p.GetParent do p = p:GetParent() end; if p then p:Hide() end end,
   timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
-function BF.ShowLink() StaticPopup_Show("BROWZFOREVER_LIEN") end
-BF.commands["lien"] = BF.ShowLink
+function BF.ShowAddonLink()
+  StaticPopup_Show("BROWZFOREVER_LIEN", "Browz Forever — lien de l'addon (CurseForge)\nÀ donner aux nouveaux membres : bouton « Install ».", nil, BF.ADDON_URL)
+end
+function BF.ShowLink()
+  StaticPopup_Show("BROWZFOREVER_LIEN", "Browz Forever — lien du client (pont)\nPour les membres qui veulent faire tourner le pont (lien avec Discord).", nil, BF.DOWNLOAD_URL)
+end
+BF.commands["lien"] = BF.ShowAddonLink
+BF.commands["client"] = BF.ShowLink
 
 -- Macro « Browz BDG » (icône de la banque mobile) : créée une seule fois dans les macros générales du compte.
 -- Si le joueur la supprime, on ne la recrée pas toute seule : /browz macro la remet.
@@ -280,7 +295,17 @@ linkBtn:SetScript("OnClick", BF.ShowLink)
 linkBtn:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_TOP")
   GameTooltip:SetText("Client Browz Forever (pont)")
-  GameTooltip:AddLine("Lien GitHub du client qui envoie la banque et les fiches sur Discord. Seuls les officiers « pont » en ont besoin.", 1, 1, 1, true)
+  GameTooltip:AddLine("Lien GitHub du petit programme qui relie le jeu au Discord. Tout membre peut le faire tourner : plus il y a de ponts, mieux ça marche.", 1, 1, 1, true)
+  GameTooltip:Show()
+end)
+local addonBtn = CreateFrame("Button", nil, liaison, "UIPanelButtonTemplate")
+addonBtn:SetSize(150, 22); addonBtn:SetPoint("RIGHT", linkBtn, "LEFT", -8, 0)
+addonBtn:SetText("Lien de l'addon")
+addonBtn:SetScript("OnClick", BF.ShowAddonLink)
+addonBtn:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_TOP")
+  GameTooltip:SetText("Browz Forever sur CurseForge")
+  GameTooltip:AddLine("À donner aux nouveaux membres : ils cliquent sur « Install » et l'appli CurseForge s'occupe du reste.", 1, 1, 1, true)
   GameTooltip:Show()
 end)
 linkBtn:SetScript("OnLeave", GameTooltip_Hide)

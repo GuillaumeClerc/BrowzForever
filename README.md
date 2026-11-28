@@ -4,16 +4,17 @@ Addon de la guilde **Browz Forever** (WoW Forever, Horde).
 
 ## Installer l'addon
 
-**Avec l'appli CurseForge** (le plus simple, mises à jour automatiques) : version **Forever**, cherche
-**Browz Forever** et clique sur **Installer**.
+**Avec l'appli CurseForge** (le plus simple, mises à jour automatiques) : ouvre
+**https://www.curseforge.com/wow/addons/browz-forever-addon** et clique sur **Install** (le projet est « non
+répertorié » : il ne sort pas dans la recherche, seul ce lien y mène).
 
-**À la main** : télécharge le zip sur la page CurseForge, et mets le dossier `BrowzForever` dans
+**À la main** : télécharge le zip sur cette page, et mets le dossier `BrowzForever` dans
 `World of Warcraft\_forever_\Interface\AddOns\`.
 
 Puis lance le jeu et tape `/browz` (ou clique sur l'icône de banque près de la minimap, ou sur la macro « Browz BDG »).
 
 L'addon ne fait rien en dehors de la guilde Browz Forever.
-Pour le donner à un nouveau membre : onglet **Liaison → Lien de l'addon** (ou `/browz lien`), puis Ctrl+C.
+Pour le donner à un nouveau membre : onglet **Liaison → Lien de l'addon** (ou `/browz lien`), puis Ctrl+C. Lien du client pont : `/browz client`.
 
 ### Ce que fait l'addon
 
