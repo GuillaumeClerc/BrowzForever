@@ -9,17 +9,27 @@ if errorlevel 1 goto err
 echo Fabrication de BrowzClient.exe...
 py -m PyInstaller --onefile --noconsole --clean --name BrowzClient browz_client.py
 if errorlevel 1 goto err
-rem le client qui tourne bloque le remplacement de l exe : on le ferme (il est relance a la fin)
+rem le client qui tourne bloque le remplacement de l exe : on le ferme (il est relance a la fin),
+rem puis on attend qu il soit vraiment ferme et que l exe se laisse remplacer (on verifie chaque seconde, 30 fois au plus)
 taskkill /im BrowzClient.exe /f >nul 2>&1
-timeout /t 2 /nobreak >nul
-copy /y "dist\BrowzClient.exe" "BrowzClient.exe" >nul
-if errorlevel 1 (
+set /a tries=0
+:replace
+tasklist /fi "imagename eq BrowzClient.exe" 2>nul | find /i "BrowzClient.exe" >nul
+if not errorlevel 1 goto notyet
+copy /y "dist\BrowzClient.exe" "BrowzClient.exe" >nul 2>&1
+if not errorlevel 1 goto replaced
+:notyet
+set /a tries+=1
+if %tries% geq 30 (
   echo.
-  echo ERREUR : impossible de remplacer BrowzClient.exe dans ce dossier. Il est sans doute ouvert :
+  echo ERREUR : impossible de remplacer BrowzClient.exe dans ce dossier. Il est sans doute encore ouvert :
   echo ferme BrowzClient dans le Gestionnaire des taches, puis relance ce fichier.
   pause
   exit /b 1
 )
+timeout /t 1 /nobreak >nul
+goto replace
+:replaced
 fc /b "dist\BrowzClient.exe" "BrowzClient.exe" >nul
 if errorlevel 1 (
   echo.
