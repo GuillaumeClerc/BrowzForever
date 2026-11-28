@@ -1,4 +1,4 @@
-"""Browz Forever — client pont (PC -> bot Discord).
+"""Browz Forever Companion — client pont (PC -> bot Discord).
 
 Lit deux sorties de l'addon BrowzForever :
   1. Logs\\WoWChatLog.txt : lignes « BRWZ1 » (passages au coffre, quasi en direct)
@@ -19,19 +19,30 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_VERSION = 17                             # à publier sur GitHub avec l'étiquette « client-v17 »
+APP_NAME = "Browz Forever Companion"
+CLIENT_VERSION = 18                             # à publier sur GitHub avec l'étiquette « client-v18 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
 UPDATE_KEY_N = int(
     "539d861e5dd0ad08911600a1bfd8a6490c1f06e6028a904bf6cfa4b3cf5a6549c66c0c8b0e6ceff1c17a3ae34a82fee67fc510162b63275812de34b74e136c9afdada0335d4084bf658571de22ceb7c5236f12d80cc281e42dd6ffd5c5d928d83dcc8ea1b2ad2960281b5b44e73a06b92c36514abdb6ee8098b63e3ee5ba027b1336f7caa2f3e91faf93630c98f37b4a76d9c44393646b5c839f994bb3a56c3fd3b56c85367fdfe2368814e403f379c1b1dcd9ad69c67930b62ffec4612054246a49621f8906c3f8afc8fc08078ec22c2f91d51d63dd2f2959e21418fc477662da919947e9fa01492266b654fdd1eae037550a0926655f577a58f6eec06254faf29916ecf55d5ca5cfce1d44954b8c0e294061f969516a599840f45f5291d33d4c2366f51996c2d0ad5ac3a6d24c10b9d8696037f84bb402a97935f48bd2798d63554b3981aa488f28c7fc3dca6d0397bfdf90f1f0bb188ac884cbb9e936001dc8325ac75efbd0c092a44ad1d146c32c347f9557beaca11585323a80f20905dd", 16)
 UPDATE_KEY_E = 65537
+# Adresse du bot publiée par Bellock (fichier signé avec la même clé) : si le bot change d'adresse (hébergeur…),
+# les clients qui n'arrivent plus à le joindre la récupèrent ici tout seuls.
+ADDRESS_URL = "https://raw.githubusercontent.com/GuillaumeClerc/BrowzForever/main/client/adresse_bot.json"
+# Sur le PC de Bellock seulement : clé privée et dépôt git, pour publier une nouvelle adresse depuis les réglages.
+SIGN_KEY_PATH = os.path.join(os.path.expanduser("~"), "Documents", "BrowzClient", "signature_privee.json")
+REPO_CLIENT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "BrowzForever", "client")
 FROZEN = getattr(sys, "frozen", False)          # True dans BrowzClient.exe (PyInstaller)
 HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 STATE_PATH = os.path.join(HERE, "etat.json")
 DEFAULT_WOW = r"C:\Program Files (x86)\World of Warcraft\_forever_"
 POLL_SECONDS = 3
+RES_DIR = getattr(sys, "_MEIPASS", HERE)       # fichiers embarqués dans l'exe (icône)
+# état du client, donné à la fenêtre des réglages (elle le demande sur le port local)
+STATUS = {"v": CLIENT_VERSION, "pid": os.getpid(), "started": int(time.time()), "ok_t": 0, "err": "", "err_t": 0,
+          "pending": 0, "bad_key": False, "bot_url": ""}
 
 
 LOG_PATH = os.path.join(HERE, "browz_client.log")
@@ -69,38 +80,42 @@ def save_json(path, data):
     os.replace(tmp, path)
 
 
-def ask_config(cfg):
-    """Première installation de l'exe : petite fenêtre pour l'adresse du bot, la clé et le dossier de WoW."""
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except ImportError:
-        return cfg
-    root = tk.Tk()
-    root.title("Browz Forever — client pont")
-    root.resizable(False, False)
-    tk.Label(root, text="Ta clé : commande /browz cle sur le Discord de la guilde. L'adresse du bot : demande à Bellock.", pady=6).grid(row=0, columnspan=3)
-    fields = {}
-    for i, (key, label) in enumerate((("bot_url", "Adresse du bot"), ("cle_guilde", "Clé de pont"),
-                                       ("wow_path", "Dossier de WoW Forever")), start=1):
-        tk.Label(root, text=label).grid(row=i, column=0, sticky="w", padx=8, pady=3)
-        v = tk.StringVar(value=cfg.get(key) or (DEFAULT_WOW if key == "wow_path" else ""))
-        tk.Entry(root, textvariable=v, width=52, show="•" if key == "cle_guilde" else "").grid(row=i, column=1, padx=4)
-        fields[key] = v
-    tk.Button(root, text="…", command=lambda: fields["wow_path"].set(
-        filedialog.askdirectory(initialdir=fields["wow_path"].get()) or fields["wow_path"].get())).grid(row=3, column=2, padx=4)
-    done = {"ok": False}
+def program_args(*extra):
+    """Commande pour relancer ce programme (l'exe, ou le script Python pendant les essais)."""
+    if FROZEN:
+        return [sys.executable, *extra]
+    return [sys.executable, os.path.abspath(__file__), *extra]
 
-    def ok():
-        done["ok"] = True
-        root.destroy()
-    tk.Button(root, text="Enregistrer", command=ok, width=16).grid(row=4, columnspan=3, pady=10)
-    root.mainloop()
-    if done["ok"]:
-        for k, v in fields.items():
-            cfg[k] = v.get().strip()
-        save_json(CONFIG_PATH, cfg)
-    return cfg
+
+def spawn(*extra):
+    import subprocess
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if not FROZEN else 0
+    subprocess.Popen(program_args(*extra), cwd=HERE, close_fds=True, creationflags=flags)
+
+
+def open_settings():
+    """Ouvre la fenêtre Browz Forever Companion à côté du client (le client continue de tourner)."""
+    try:
+        spawn("--config")
+    except OSError as e:
+        log("Impossible d'ouvrir les réglages (%s)." % e)
+
+
+def companion_shortcut():
+    """Raccourci « Browz Forever Companion » sur le bureau (remplace l'ancien « Browz Forever - reglages »)."""
+    import subprocess
+    exe = sys.executable.replace("'", "''")
+    ps = ("$d=[Environment]::GetFolderPath('Desktop'); "
+          "Remove-Item -LiteralPath (Join-Path $d 'Browz Forever - reglages.lnk') -ErrorAction SilentlyContinue; "
+          "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); "
+          "$s.TargetPath='%s'; $s.Arguments='--config'; $s.WorkingDirectory='%s'; $s.IconLocation='%s,0'; "
+          "$s.Description='Browz Forever Companion : réglages et état du client'; $s.Save()"
+          % (exe, HERE.replace("'", "''"), exe))
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        log("Raccourci du bureau impossible (%s)." % e)
 
 
 def load_config():
@@ -109,10 +124,313 @@ def load_config():
         cfg = {"wow_path": DEFAULT_WOW, "bot_url": "", "cle_guilde": ""}
         save_json(CONFIG_PATH, cfg)
         log("config.json créé : renseigne bot_url et cle_guilde (mode test possible sans).")
-    # première fois, ou raccourci « Browz Forever - réglages » (exe lancé avec --config)
-    if FROZEN and (not (cfg.get("bot_url") and cfg.get("cle_guilde")) or "--config" in sys.argv):
-        cfg = ask_config(cfg)
+    if not cfg.get("bot_url"):          # nouvelle installation : l'adresse publiée par Bellock
+        pub = published_address()
+        if pub:
+            cfg["bot_url"], cfg["adresse_t"] = pub["url"], pub["t"]
+            save_json(CONFIG_PATH, cfg)
     return cfg
+
+
+def configured(cfg):
+    return bool((cfg.get("bot_url") and cfg.get("cle_guilde")) or cfg.get("webhook_url"))
+
+
+# ---------------------------------------------------------------- adresse du bot publiée (signée)
+def _get(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": "BrowzClient", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def published_address():
+    """L'adresse du bot publiée par Bellock sur GitHub, si sa signature est bonne : {"url", "t"} ou None."""
+    try:
+        bust = "?n=%d" % int(time.time())
+        data = _get(ADDRESS_URL + bust)
+        sig = _get(ADDRESS_URL + ".sig" + bust).decode("ascii", "replace")
+    except (urllib.error.URLError, OSError):
+        return None
+    if not signature_ok(data, sig):
+        log("Adresse du bot publiée : signature invalide, ignorée.")
+        return None
+    try:
+        d = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return None
+    url = str(d.get("url") or "")
+    if not re.match(r"^https?://[^\s/]+", url):
+        return None
+    return {"url": url.rstrip("/"), "t": int(d.get("t") or 0)}
+
+
+def adopt_published_address(cfg):
+    """Bot injoignable : on regarde si Bellock a publié une nouvelle adresse. True si on vient d'en changer."""
+    pub = published_address()
+    if not pub or pub["url"] == (cfg.get("bot_url") or "").rstrip("/") or pub["t"] <= int(cfg.get("adresse_t") or 0):
+        return False
+    log("Nouvelle adresse du bot publiée par Bellock : %s (avant : %s)." % (pub["url"], cfg.get("bot_url")))
+    cfg["bot_url"], cfg["adresse_t"] = pub["url"], pub["t"]
+    disk = load_json(CONFIG_PATH, {}) or {}
+    disk.update(bot_url=pub["url"], adresse_t=pub["t"])
+    save_json(CONFIG_PATH, disk)
+    return True
+
+
+def sign_bytes(data, n, d):
+    import hashlib
+    k = (n.bit_length() + 7) // 8
+    t = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(data).digest()
+    em = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+    return pow(int.from_bytes(em, "big"), d, n).to_bytes(k, "big")
+
+
+def can_publish():
+    return os.path.exists(SIGN_KEY_PATH) and os.path.isdir(REPO_CLIENT_DIR)
+
+
+def publish_address(url):
+    """PC de Bellock : signe l'adresse et l'écrit dans le dépôt git (à pousser ensuite avec GitHub Desktop)."""
+    key = load_json(SIGN_KEY_PATH, None)
+    n, d = int(key["n"], 16), int(key["d"], 16)
+    data = json.dumps({"url": url.rstrip("/"), "t": int(time.time())}, ensure_ascii=False).encode("utf-8")
+    sig = sign_bytes(data, n, d)
+    if not signature_ok(data, sig.hex()):
+        raise OSError("la clé privée ne correspond pas à la clé publique du client")
+    dest = os.path.join(REPO_CLIENT_DIR, "adresse_bot.json")
+    with open(dest, "wb") as f:
+        f.write(data)
+    with open(dest + ".sig", "w", encoding="ascii") as f:
+        f.write(sig.hex())
+    return dest
+
+
+# ---------------------------------------------------------------- fenêtre Browz Forever Companion
+def client_status():
+    """État du client qui tourne : dict, {} si c'est une ancienne version muette, None s'il ne tourne pas."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=0.3) as c:
+            c.settimeout(0.3)
+            c.sendall(b"STAT")
+            buf = b""
+            while True:
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+    except socket.timeout:
+        return {}
+    except OSError:
+        return None
+    try:
+        return json.loads(buf.decode("utf-8")) if buf else {}
+    except ValueError:
+        return {}
+
+
+def latest_release():
+    """(version, url de l'exe, url de la signature) de la plus récente version publiée, ou None."""
+    try:
+        req = urllib.request.Request(UPDATE_URL, headers={"User-Agent": "BrowzClient", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            releases = json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    best = (0, None, None)
+    for rel in releases if isinstance(releases, list) else []:
+        m = re.match(r"^client-v(\d+)$", str(rel.get("tag_name", "")))
+        if not m or rel.get("draft") or rel.get("prerelease") or int(m.group(1)) <= best[0]:
+            continue
+        asset = next((a for a in rel.get("assets", []) if a.get("name") == "BrowzClient.exe"), None)
+        sig = next((a for a in rel.get("assets", []) if a.get("name") == "BrowzClient.exe.sig"), None)
+        if asset and sig:
+            best = (int(m.group(1)), asset.get("browser_download_url"), sig.get("browser_download_url"))
+    return best if best[1] else None
+
+
+def ago(t):
+    s = max(0, int(time.time() - t))
+    if s < 60:
+        return "il y a %d s" % s
+    if s < 3600:
+        return "il y a %d min" % (s // 60)
+    if s < 86400:
+        return "il y a %d h" % (s // 3600)
+    return "il y a %d j" % (s // 86400)
+
+
+def settings_window():
+    """Browz Forever Companion : réglages, état du client, redémarrage, mises à jour. Le client tourne à côté."""
+    import threading
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    GREEN, RED, ORANGE, GREY = "#1e8e3e", "#c5221f", "#d97706", "#666666"
+    cfg = load_json(CONFIG_PATH, None) or {"wow_path": DEFAULT_WOW, "bot_url": "", "cle_guilde": ""}
+    if not cfg.get("bot_url"):
+        pub = published_address()
+        if pub:
+            cfg["bot_url"], cfg["adresse_t"] = pub["url"], pub["t"]
+
+    root = tk.Tk()
+    root.title(APP_NAME)
+    root.resizable(False, False)
+    try:
+        icon = tk.PhotoImage(file=os.path.join(RES_DIR, "browz.png"))
+        root.iconphoto(True, icon)
+    except (tk.TclError, OSError):
+        pass
+    try:
+        root.iconbitmap(default=os.path.join(RES_DIR, "browz.ico"))
+    except (tk.TclError, OSError):
+        pass
+
+    head = tk.Frame(root)
+    head.grid(row=0, columnspan=3, sticky="we", padx=10, pady=(10, 2))
+    try:
+        tk.Label(head, image=icon).pack(side="left", padx=(0, 8))
+    except (NameError, tk.TclError):
+        pass
+    tk.Label(head, text=APP_NAME, font=("Segoe UI", 14, "bold")).pack(anchor="w")
+    tk.Label(head, text="Relie ton jeu au Discord de la guilde. Ta clé : commande /browz cle sur Discord.",
+             fg=GREY).pack(anchor="w")
+
+    fields = {}
+    for i, (key, label) in enumerate((("bot_url", "Adresse du bot"), ("cle_guilde", "Clé de pont"),
+                                       ("wow_path", "Dossier de WoW Forever")), start=1):
+        tk.Label(root, text=label).grid(row=i, column=0, sticky="w", padx=10, pady=3)
+        v = tk.StringVar(value=cfg.get(key) or (DEFAULT_WOW if key == "wow_path" else ""))
+        tk.Entry(root, textvariable=v, width=52, show="•" if key == "cle_guilde" else "").grid(row=i, column=1, padx=4)
+        fields[key] = v
+    tk.Button(root, text="…", command=lambda: fields["wow_path"].set(
+        filedialog.askdirectory(initialdir=fields["wow_path"].get()) or fields["wow_path"].get())).grid(row=3, column=2, padx=(0, 10))
+
+    msg = tk.StringVar()
+    view = {"status": None, "update": None, "restarting": False}
+
+    def save(quiet=False):
+        disk = load_json(CONFIG_PATH, {}) or {}
+        changed_url = fields["bot_url"].get().strip().rstrip("/") != (disk.get("bot_url") or "").rstrip("/")
+        for k, v in fields.items():
+            disk[k] = v.get().strip()
+        if changed_url:
+            disk.pop("adresse_t", None)
+        save_json(CONFIG_PATH, disk)
+        if not quiet:
+            msg.set("Enregistré : le client l'applique tout de suite.")
+        if not view["status"]:            # client arrêté, ou ancienne version qui ne relit pas ses réglages
+            restart()
+
+    def restart():
+        view["restarting"] = True
+        msg.set("Redémarrage du client…")
+        try:
+            spawn()
+        except OSError as e:
+            msg.set("Impossible de lancer le client : %s" % e)
+
+    def check_update():
+        msg.set("Recherche d'une nouvelle version…")
+
+        def work():
+            view["update"] = latest_release() or "erreur"
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_log():
+        try:
+            os.startfile(LOG_PATH)
+        except (OSError, AttributeError):
+            msg.set("Journal : %s" % LOG_PATH)
+
+    def publish():
+        url = fields["bot_url"].get().strip()
+        if not url:
+            return
+        if not messagebox.askyesno(APP_NAME, "Publier %s pour toute la guilde ?\n\nLes clients qui n'arrivent plus "
+                                   "à joindre le bot prendront cette adresse tout seuls." % url):
+            return
+        try:
+            dest = publish_address(url)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            messagebox.showerror(APP_NAME, "Publication impossible : %s" % e)
+            return
+        save(quiet=True)
+        messagebox.showinfo(APP_NAME, "Adresse signée et écrite dans ton dépôt :\n%s\n\nDernière étape : GitHub Desktop → "
+                                      "commit « Adresse du bot » → Push origin." % dest)
+
+    bar = tk.Frame(root)
+    bar.grid(row=4, columnspan=3, pady=(8, 4))
+    tk.Button(bar, text="Enregistrer", width=14, command=save).pack(side="left", padx=3)
+    tk.Button(bar, text="Redémarrer le client", width=18, command=restart).pack(side="left", padx=3)
+    tk.Button(bar, text="Chercher une mise à jour", width=21, command=check_update).pack(side="left", padx=3)
+    tk.Button(bar, text="Journal", width=9, command=open_log).pack(side="left", padx=3)
+    if can_publish():
+        tk.Button(root, text="Publier cette adresse pour toute la guilde (Bellock)", command=publish).grid(
+            row=5, columnspan=3, pady=(0, 4))
+
+    box = tk.LabelFrame(root, text=" État ", padx=8, pady=4)
+    box.grid(row=6, columnspan=3, sticky="we", padx=10, pady=(4, 4))
+    rows = {}
+    for i, key in enumerate(("client", "bot", "attente", "version")):
+        tk.Label(box, text={"client": "Client", "bot": "Bot", "attente": "En attente", "version": "Version"}[key],
+                 width=10, anchor="w").grid(row=i, column=0, sticky="w")
+        lab = tk.Label(box, anchor="w", justify="left", wraplength=470)
+        lab.grid(row=i, column=1, sticky="w")
+        rows[key] = lab
+    tk.Label(root, textvariable=msg, fg=GREY).grid(row=7, columnspan=3, pady=(0, 8))
+
+    def show(key, text, color):
+        rows[key].config(text=text, fg=color)
+
+    def refresh():
+        st = client_status()
+        view["status"] = st
+        if st is None:
+            show("client", "● Arrêté" + (" (démarrage…)" if view["restarting"] else ""), ORANGE if view["restarting"] else RED)
+            show("bot", "—", GREY)
+            show("attente", "—", GREY)
+        elif not st:
+            show("client", "● En marche (ancienne version : clique « Redémarrer le client » pour la mettre à jour)", ORANGE)
+            show("bot", "état inconnu", GREY)
+            show("attente", "—", GREY)
+        else:
+            if view["restarting"] and st.get("pid") and st.get("started", 0) > time.time() - 120:
+                view["restarting"] = False
+                msg.set("Client redémarré.")
+            show("client", "● En marche depuis %s" % ago(st.get("started", time.time())).replace("il y a ", ""), GREEN)
+            if st.get("bad_key"):
+                show("bot", "✖ Clé de pont refusée : tape /browz cle sur Discord et colle la nouvelle clé.", RED)
+            elif st.get("err_t", 0) > st.get("ok_t", 0):
+                since = st.get("ok_t") or st.get("started")
+                show("bot", "✖ Injoignable (%s) : dernier contact réussi %s" % (st.get("err"), ago(since) if st.get("ok_t") else "jamais"), RED)
+            elif st.get("ok_t"):
+                show("bot", "✔ Connecté (dernier échange %s)" % ago(st["ok_t"]), GREEN)
+            else:
+                show("bot", "… en attente du premier échange", GREY)
+            n = st.get("pending", 0)
+            show("attente", "%d envoi(s)" % n if n else "rien, tout est envoyé", ORANGE if n else GREEN)
+        up = view["update"]
+        run_v = (st or {}).get("v") or CLIENT_VERSION
+        if up == "erreur":
+            view["update"] = None
+            msg.set("GitHub injoignable : réessaie plus tard.")
+        elif up:
+            view["update"] = None
+            if up[0] > run_v:
+                if messagebox.askyesno(APP_NAME, "La version %d est disponible (tu as la %d). L'installer maintenant ?\n\n"
+                                       "Le client redémarre et se met à jour tout seul." % (up[0], run_v)):
+                    restart()
+                    msg.set("Mise à jour en cours : rouvre cette fenêtre une fois le client redémarré.")
+            else:
+                msg.set("Tu as la dernière version (%d)." % run_v)
+        show("version", "v%d" % run_v, GREY)
+        root.after(1000, refresh)
+
+    refresh()
+    if view["status"] is None and configured(cfg) and FROZEN:   # le client devrait tourner : on le démarre
+        restart()
+    root.mainloop()
 
 
 # ---------------------------------------------------------------- mise à jour automatique (exe seulement)
@@ -136,22 +454,11 @@ def signature_ok(data, sig_hex):
 def check_update(lock):
     if not FROZEN:
         return
-    try:
-        req = urllib.request.Request(UPDATE_URL, headers={"User-Agent": "BrowzClient", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            releases = json.loads(r.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError):
+    rel = latest_release()
+    if not rel or rel[0] <= CLIENT_VERSION:
         return
-    best, url, sig_url = CLIENT_VERSION, None, None
-    for rel in releases if isinstance(releases, list) else []:
-        m = re.match(r"^client-v(\d+)$", str(rel.get("tag_name", "")))
-        if not m or rel.get("draft") or rel.get("prerelease") or int(m.group(1)) <= best:
-            continue
-        asset = next((a for a in rel.get("assets", []) if a.get("name") == "BrowzClient.exe"), None)
-        sig = next((a for a in rel.get("assets", []) if a.get("name") == "BrowzClient.exe.sig"), None)
-        if asset and sig:
-            best, url, sig_url = int(m.group(1)), asset.get("browser_download_url"), sig.get("browser_download_url")
-    if not url or not url.startswith("https://github.com/GuillaumeClerc/BrowzForever/"):
+    best, url, sig_url = rel
+    if not url.startswith("https://github.com/GuillaumeClerc/BrowzForever/"):
         return
     exe = sys.executable
     new, old = exe + ".new", exe + ".old"
@@ -189,6 +496,14 @@ def check_update(lock):
     os._exit(0)
 
 
+def restart_self(lock, why):
+    log(why)
+    if lock:
+        lock.close()
+    spawn()
+    os._exit(0)
+
+
 LOCK_PORT = 47321
 
 
@@ -215,6 +530,13 @@ def single_instance():
                 conn, _ = s.accept()
                 conn.settimeout(3)
                 msg = conn.recv(16)
+                if msg.startswith(b"STAT"):    # la fenêtre des réglages demande l'état du client
+                    try:
+                        conn.sendall(json.dumps(STATUS, ensure_ascii=False).encode("utf-8"))
+                    except OSError:
+                        pass
+                    conn.close()
+                    continue
                 try:
                     while conn.recv(16):   # on laisse l'autre côté fermer en premier (port libéré tout de suite)
                         pass
@@ -630,6 +952,15 @@ class Sender:
         self.cfg, self.state, self.test = cfg, state, test
         self.bad_key = False       # le bot a refusé la clé : on redemandera la clé (fenêtre de réglages)
         self.pending = state.setdefault("en_attente", [])
+        self.fails = 0             # échecs de suite pour joindre le bot (au 3e, on cherche une adresse publiée)
+
+    def ok(self):
+        self.fails = 0
+        STATUS["ok_t"] = int(time.time())
+
+    def failed(self, err):
+        self.fails += 1
+        STATUS["err"], STATUS["err_t"] = str(getattr(err, "reason", err)), int(time.time())
 
     def push(self, kind, payload):
         self.pending.append({"kind": kind, "payload": payload})
@@ -637,8 +968,18 @@ class Sender:
             del self.pending[:len(self.pending) - 300]
 
     def flush(self):
+        STATUS["pending"] = len(self.pending)
+        try:
+            self._flush()
+        finally:
+            STATUS["pending"] = len(self.pending)
+            STATUS["bad_key"] = self.bad_key
+
+    def _flush(self):
         if not self.pending:
             return
+        if not self.test and FROZEN and not configured(self.cfg):
+            return       # pas encore réglé : on garde les envois pour plus tard
         if self.test or not (self.cfg.get("bot_url") or self.cfg.get("webhook_url")):
             for p in self.pending:
                 pl = p["payload"]
@@ -680,7 +1021,10 @@ class Sender:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     r.read()
                 self.pending.pop(0)
+                self.ok()
+                self.bad_key = False
             except urllib.error.HTTPError as e:
+                self.ok()          # le bot répond (même s'il refuse)
                 if e.code == 403:
                     log("Le bot refuse la clé de pont (clé fausse ou retirée) : tape /browz cle sur Discord.")
                     self.bad_key = True
@@ -688,6 +1032,7 @@ class Sender:
                     log("Bot : erreur %s, nouvel essai plus tard." % e.code)
                 return
             except (urllib.error.URLError, OSError) as e:
+                self.failed(e)
                 log("Bot injoignable (%s) : nouvel essai plus tard, %d envoi(s) en attente." % (e, len(self.pending)))
                 return
 
@@ -814,20 +1159,47 @@ def write_inbox(wow, inbox, state):
             % (len(rows), len(drows), len(orows)))
 
 
-def fetch_inbox(cfg):
+def fetch_inbox(cfg, sender):
     url = cfg.get("bot_url")
-    if not url:
+    if not url or not cfg.get("cle_guilde"):
         return None
     try:
         q = urllib.parse.urlencode({"cle": cfg.get("cle_guilde", "")})
         with urllib.request.urlopen(url.rstrip("/") + "/api/inbox?" + q, timeout=15) as r:
             data = json.loads(r.read().decode("utf-8"))
+        sender.ok()
+        sender.bad_key = STATUS["bad_key"] = False
         return data if data.get("ok") else None
-    except (urllib.error.URLError, OSError, ValueError):
+    except urllib.error.HTTPError as e:
+        sender.ok()
+        if e.code == 403:
+            sender.bad_key = True
+            STATUS["bad_key"] = True
+        return None
+    except (urllib.error.URLError, OSError) as e:
+        sender.failed(e)
+        return None
+    except ValueError:
         return None
 
 
+def installed_exe():
+    base = os.environ.get("LOCALAPPDATA")
+    return os.path.join(base, "BrowzForever", "Client", "BrowzClient.exe") if base else None
+
+
 def main():
+    # un exe lancé ailleurs que dans le dossier d'installation (téléchargements, dossier de fabrication…) avait ses
+    # propres réglages et remplaçait le vrai client : on lance plutôt le client installé
+    inst = installed_exe()
+    if FROZEN and inst and os.path.exists(inst) and "--ici" not in sys.argv and \
+            os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(os.path.abspath(inst)):
+        import subprocess
+        subprocess.Popen([inst, *[a for a in sys.argv[1:]]], cwd=os.path.dirname(inst), close_fds=True)
+        return
+    if "--config" in sys.argv and client_status() is not None:
+        settings_window()         # le client tourne déjà : on ouvre juste la fenêtre à côté
+        return
     test = "--test" in sys.argv
     asked_key = False
     lock = single_instance()
@@ -849,10 +1221,19 @@ def main():
                 os.remove(sys.executable + ".old")
         except OSError:
             pass
-    log("Client Browz Forever v%d." % CLIENT_VERSION)
+    log("%s v%d." % (APP_NAME, CLIENT_VERSION))
+    opened = FROZEN and "--config" in sys.argv
+    if opened:
+        open_settings()           # raccourci du bureau : la fenêtre s'ouvre tout de suite, le client démarre derrière
     check_update(lock)
     cfg = load_config()
+    cfg_mtime = os.path.getmtime(CONFIG_PATH) if os.path.exists(CONFIG_PATH) else 0
+    if FROZEN and not opened and not configured(cfg):
+        open_settings()           # première fois : la fenêtre s'ouvre, le client tourne déjà derrière
     state = load_json(STATE_PATH, {})
+    if FROZEN and state.get("raccourcis") != 1:
+        state["raccourcis"] = 1
+        companion_shortcut()
     state["maj_t"] = time.time()      # la vérification de mise à jour vient d'être faite au démarrage
     state.pop("lire_journal_depuis_debut", None)
     if "--depuis-debut" in sys.argv:
@@ -861,6 +1242,8 @@ def main():
     wow = cfg.get("wow_path") or DEFAULT_WOW
     chat = ChatTail(os.path.join(wow, "Logs", "WoWChatLog.txt"), state)
     sender = Sender(cfg, state, test)
+    STATUS["bot_url"] = cfg.get("bot_url") or ""
+    STATUS["pending"] = len(sender.pending)
     sv_path = find_savedvars(wow)
     sv_mtime = state.get("sv_mtime", 0)
     sent_ids = set(state.get("passages_envoyes", []))
@@ -970,22 +1353,52 @@ def main():
                     sent_ids.update(e["id"] for e in evs)
             except (OSError, ValueError) as e:
                 log("Lecture des SavedVariables impossible pour l'instant (%s)." % e)
+        # réglages modifiés (fenêtre Companion) : pris en compte tout de suite, sans redémarrer
+        try:
+            m = os.path.getmtime(CONFIG_PATH)
+        except OSError:
+            m = cfg_mtime
+        if m != cfg_mtime:
+            cfg_mtime = m
+            new = load_json(CONFIG_PATH, None)
+            if isinstance(new, dict):
+                changed = new.get("bot_url") != cfg.get("bot_url") or new.get("cle_guilde") != cfg.get("cle_guilde")
+                cfg.clear()
+                cfg.update(new)
+                STATUS["bot_url"] = cfg.get("bot_url") or ""
+                if changed:
+                    log("Réglages modifiés : adresse %s." % cfg.get("bot_url"))
+                    sender.fails, sender.bad_key = 0, False
+                    STATUS.update(err="", err_t=0, ok_t=0, bad_key=False)
+                    state["inbox_t"] = 0          # on vérifie tout de suite que le bot répond
+                if (cfg.get("wow_path") or DEFAULT_WOW) != wow:
+                    save_json(STATE_PATH, state)
+                    restart_self(lock, "Dossier de WoW modifié : redémarrage du client.")
         sender.flush()
         if sender.bad_key and FROZEN and not asked_key:
             asked_key = True          # une seule fois par lancement : la fenêtre ne revient pas en boucle
-            cfg.update(ask_config(cfg))
-            sender.bad_key = False
+            open_settings()
+        # bot injoignable plusieurs fois de suite : Bellock a peut-être publié une nouvelle adresse
+        if sender.fails >= 3 and (sender.fails - 3) % 20 == 0 and sender.fails != state.get("_adresse_vue"):
+            state["_adresse_vue"] = sender.fails
+            if adopt_published_address(cfg):
+                cfg_mtime = os.path.getmtime(CONFIG_PATH)
+                STATUS["bot_url"] = cfg["bot_url"]
+                sender.fails = 0
+                state["inbox_t"] = 0
         if time.time() - state.get("maj_t", 0) > 6 * 3600:   # nouvelle version ? (toutes les 6 h)
             state["maj_t"] = time.time()
             check_update(lock)
         if not test and time.time() - state.get("inbox_t", 0) > 60:
             state["inbox_t"] = time.time()
-            inbox = fetch_inbox(cfg)
+            inbox = fetch_inbox(cfg, sender)
             if inbox is not None:
                 try:
                     write_inbox(wow, inbox, state)
                 except OSError as e:
                     log("Inbox.lua impossible à écrire (%s)." % e)
+        if not sender.fails:
+            state.pop("_adresse_vue", None)
         state["passages_envoyes"] = list(sent_ids)[-1000:]
         save_json(STATE_PATH, state)
         if once:

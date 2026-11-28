@@ -24,3 +24,5 @@ dist/
 *.log
 *.log.old
 *.sig
+!client/adresse_bot.json.sig
+client/version_info.txt
