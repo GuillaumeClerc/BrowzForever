@@ -96,9 +96,15 @@ def fresh_env():
 
 
 def spawn(*extra):
+    """Lance une copie de ce programme complètement détachée (ni console, ni entrées/sorties partagées) : un client
+    lancé depuis un .bat ou une fenêtre lancée par le client ne doivent rien partager avec leur parent."""
     import subprocess
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if not FROZEN else 0
-    subprocess.Popen(program_args(*extra), cwd=HERE, close_fds=True, creationflags=flags, env=fresh_env())
+    flags = 0
+    if os.name == "nt":
+        flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+                 | (0 if FROZEN else getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+    subprocess.Popen(program_args(*extra), cwd=HERE, close_fds=True, creationflags=flags, env=fresh_env(),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def open_settings():
@@ -1248,8 +1254,9 @@ def main():
         import subprocess
         subprocess.Popen([inst, *sys.argv[1:]], cwd=os.path.dirname(inst), close_fds=True, env=fresh_env())
         return
-    if "--config" in sys.argv and client_status() is not None:
-        settings_window()         # le client tourne déjà : on ouvre juste la fenêtre à côté
+    if "--config" in sys.argv:
+        # raccourci du bureau : ce processus est la fenêtre ; c'est elle qui démarre le client s'il ne tourne pas
+        settings_window()
         return
     test = "--test" in sys.argv
     asked_key = False
@@ -1273,13 +1280,10 @@ def main():
         except OSError:
             pass
     log("%s v%d." % (APP_NAME, CLIENT_VERSION))
-    opened = FROZEN and "--config" in sys.argv
-    if opened:
-        open_settings()           # raccourci du bureau : la fenêtre s'ouvre tout de suite, le client démarre derrière
     check_update(lock)
     cfg = load_config()
     cfg_mtime = os.path.getmtime(CONFIG_PATH) if os.path.exists(CONFIG_PATH) else 0
-    if FROZEN and not opened and not configured(cfg):
+    if FROZEN and not configured(cfg):
         open_settings()           # première fois : la fenêtre s'ouvre, le client tourne déjà derrière
     state = load_json(STATE_PATH, {})
     if FROZEN and state.get("raccourcis") != 2:
