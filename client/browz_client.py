@@ -106,10 +106,11 @@ def companion_shortcut():
     import subprocess
     exe = sys.executable.replace("'", "''")
     ps = ("$d=[Environment]::GetFolderPath('Desktop'); "
-          "Remove-Item -LiteralPath (Join-Path $d 'Browz Forever - reglages.lnk') -ErrorAction SilentlyContinue; "
+          "Get-ChildItem -LiteralPath $d -Filter 'Browz Forever - r*glages.lnk' | Remove-Item -ErrorAction SilentlyContinue; "
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); "
           "$s.TargetPath='%s'; $s.Arguments='--config'; $s.WorkingDirectory='%s'; $s.IconLocation='%s,0'; "
-          "$s.Description='Browz Forever Companion : réglages et état du client'; $s.Save()"
+          "$s.Description='Browz Forever Companion : réglages et état du client'; $s.Save(); "
+          "Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue"
           % (exe, HERE.replace("'", "''"), exe))
     try:
         subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],

@@ -16,7 +16,9 @@ if exist "config.json" if not exist "%DEST%\config.json" copy /y "config.json" "
 if exist "etat.json" if not exist "%DEST%\etat.json" copy /y "etat.json" "%DEST%\etat.json" >nul
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')+'\Browz Forever.lnk'); $s.TargetPath='%DEST%\BrowzClient.exe'; $s.WorkingDirectory='%DEST%'; $s.Description='Browz Forever - client pont'; $s.Save()"
 rem raccourci sur le bureau : fenetre Browz Forever Companion (reglages, etat du client, mises a jour)
-powershell -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); Remove-Item -LiteralPath (Join-Path $d 'Browz Forever - reglages.lnk') -ErrorAction SilentlyContinue; $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); $s.TargetPath='%DEST%\BrowzClient.exe'; $s.Arguments='--config'; $s.WorkingDirectory='%DEST%'; $s.Description='Browz Forever Companion'; $s.Save()"
+powershell -NoProfile -Command "$d=[Environment]::GetFolderPath('Desktop'); Get-ChildItem -LiteralPath $d -Filter 'Browz Forever - r*glages.lnk' | Remove-Item -ErrorAction SilentlyContinue; $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); $s.TargetPath='%DEST%\BrowzClient.exe'; $s.Arguments='--config'; $s.WorkingDirectory='%DEST%'; $s.Description='Browz Forever Companion'; $s.Save()"
+rem rafraichit le cache des icones de Windows (sinon l ancienne icone reste affichee)
+ie4uinit.exe -show >nul 2>&1
 start "" "%DEST%\BrowzClient.exe" --config
 echo.
 echo Browz Forever Companion installe dans %DEST%
