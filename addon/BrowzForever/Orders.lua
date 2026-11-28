@@ -39,16 +39,41 @@ local function bagCount(id) return (C_Item.GetItemCount and C_Item.GetItemCount(
 -- Format : 1^id^demandeur^heure^métier^recette^quantité^explication^statut^artisan^commission^dernière modif^note
 function Ord.Serialize(o)
   return table.concat({ "1", clean(o.id), clean(o.who), o.t or 0, o.prof, o.recipe, o.qty or 1, clean(o.why),
-    o.status, clean(o.crafter), o.fee or 0, o.upd or 0, clean(o.note) }, "^")
+    o.status, clean(o.crafter), o.fee or 0, o.upd or 0, clean(o.note), clean(o.piece) }, "^")
 end
 
 function Ord.Parse(s)
-  local v, id, who, t, prof, recipe, qty, why, status, crafter, fee, upd, note = strsplit("^", s)
+  local v, id, who, t, prof, recipe, qty, why, status, crafter, fee, upd, note, piece = strsplit("^", s)
   if v ~= "1" or not STATUS[status or ""] then return end
   local function opt(x) return (x and x ~= "" and x ~= " ") and x or nil end
   return { id = id, who = who, t = tonumber(t) or 0, prof = tonumber(prof), recipe = tonumber(recipe),
     qty = tonumber(qty) or 1, why = opt(why), status = status, crafter = opt(crafter), fee = tonumber(fee) or 0,
-    upd = tonumber(upd) or 0, note = opt(note) }
+    upd = tonumber(upd) or 0, note = opt(note), piece = opt(piece) }
+end
+
+-- Enchantements : la commande porte sur une pièce d'équipement (« emplacement:objet »), pas une quantité
+local SLOT_NAMES = { [1] = "Tête", [3] = "Épaules", [5] = "Torse", [6] = "Taille", [7] = "Jambes", [8] = "Pieds",
+  [9] = "Poignets", [10] = "Mains", [15] = "Dos", [16] = "Main droite", [17] = "Main gauche" }
+local ENCHANT_SLOTS = { 1, 3, 15, 5, 9, 10, 6, 7, 8, 16, 17 }
+Ord.SLOT_NAMES = SLOT_NAMES
+local SLOT_WORDS = { { "bracelet", 9 }, { "brassard", 9 }, { "poignet", 9 }, { "botte", 8 }, { "pied", 8 },
+  { "gant", 10 }, { "main", 10 }, { "cape", 15 }, { "dos", 15 }, { "plastron", 5 }, { "torse", 5 }, { "bouclier", 17 },
+  { "arme", 16 }, { "jambe", 7 }, { "tête", 1 }, { "epaule", 3 }, { "épaule", 3 } }
+function Ord.IsEnchant(o) return o.prof == 333 end
+function Ord.SlotFor(recipe)
+  local n = (Craft.RecipeName(333, recipe) or ""):lower()
+  for _, w in ipairs(SLOT_WORDS) do if n:find(w[1], 1, true) then return w[2] end end
+  return 16
+end
+function Ord.PieceOf(o)
+  local slot, item = (o.piece or ""):match("^(%d+):(%d*)")
+  return tonumber(slot), tonumber(item)
+end
+function Ord.PieceText(o)
+  local slot, item = Ord.PieceOf(o)
+  if not slot then return nil end
+  local name = item and C_Item.GetItemInfo(item)
+  return (SLOT_NAMES[slot] or ("emplacement " .. slot)) .. (name and (" (" .. name .. ")") or "")
 end
 
 local listeners = {}
@@ -59,6 +84,7 @@ local function store(o)
   local cur = db()[o.id]
   if cur and (cur.upd or 0) >= (o.upd or 0) then return false end
   if cur and cur.made and o.status == "prise" then o.made = cur.made end   -- compteur local de fabrication
+  if cur and cur.piece and not o.piece then o.piece = cur.piece end         -- mise à jour venue de Discord
   db()[o.id] = o
   for id, x in pairs(db()) do
     if FINAL[x.status] and GetServerTime() - (x.upd or 0) > 30 * DAY then db()[id] = nil end
@@ -91,6 +117,12 @@ end
 
 function Ord.Name(o)
   local n = Craft.RecipeName(o.prof, o.recipe)
+  if o.prof == 333 then
+    local slot = (o.piece or ""):match("^(%d+)")
+    local sn = slot and ({ [1] = "Tête", [3] = "Épaules", [5] = "Torse", [6] = "Taille", [7] = "Jambes", [8] = "Pieds",
+      [9] = "Poignets", [10] = "Mains", [15] = "Dos", [16] = "Main droite", [17] = "Main gauche" })[tonumber(slot)]
+    return sn and (n .. " — " .. sn) or n
+  end
   return (o.qty or 1) > 1 and (o.qty .. " × " .. n) or n
 end
 
@@ -215,10 +247,10 @@ lf:SetScript("OnEvent", function()
 end)
 
 -- Actions ----------------------------------------------------------------------------------------
-function Ord.Create(prof, recipe, qty, why)
+function Ord.Create(prof, recipe, qty, why, piece)
   local now = GetServerTime()
   local o = { id = me() .. "-c" .. now, who = me(), t = now, prof = prof, recipe = recipe, qty = math.max(1, qty or 1),
-    why = why, status = "ouverte", fee = 0, upd = now }
+    why = why, status = "ouverte", fee = 0, upd = now, piece = piece }
   db()[o.id] = o
   publish(o)
   changed()
@@ -296,6 +328,38 @@ nw.qty:SetJustifyH("CENTER")
 local plus = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); plus:SetSize(22, 20)
 plus:SetPoint("LEFT", nw.qty, "RIGHT", 4, 0); plus:SetText("+")
 
+-- enchantement : la pièce à enchanter (par défaut celle équipée à l'emplacement de l'enchantement)
+local pLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); pLabel:SetPoint("TOPLEFT", 18, -94)
+pLabel:SetText("Pièce")
+local pPrev = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); pPrev:SetSize(22, 20)
+pPrev:SetPoint("LEFT", pLabel, "RIGHT", 14, 0); pPrev:SetText("<")
+nw.pIcon = Craft.ItemButton(nw, 24); nw.pIcon:SetPoint("LEFT", pPrev, "RIGHT", 6, 0)
+nw.pText = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+nw.pText:SetPoint("LEFT", nw.pIcon, "RIGHT", 6, 0); nw.pText:SetWidth(170); nw.pText:SetJustifyH("LEFT"); nw.pText:SetWordWrap(false)
+local pNext = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); pNext:SetSize(22, 20)
+pNext:SetPoint("LEFT", nw.pText, "RIGHT", 4, 0); pNext:SetText(">")
+local function showPiece()
+  local slot = nw.slot
+  local item = slot and GetInventoryItemID("player", slot)
+  nw.pIcon:SetItem(item)
+  if not item then nw.pIcon.icon:SetTexture(select(2, GetInventorySlotInfo(({ [1] = "HEADSLOT", [3] = "SHOULDERSLOT",
+    [5] = "CHESTSLOT", [6] = "WAISTSLOT", [7] = "LEGSSLOT", [8] = "FEETSLOT", [9] = "WRISTSLOT", [10] = "HANDSSLOT",
+    [15] = "BACKSLOT", [16] = "MAINHANDSLOT", [17] = "SECONDARYHANDSLOT" })[slot] or "MAINHANDSLOT"))) end
+  local name = item and C_Item.GetItemInfo(item)
+  nw.pText:SetText((Ord.SLOT_NAMES[slot] or "?") .. " : " .. (name or (item and "…" or "|cff999999rien d'équipé|r")))
+  nw.piece = slot and (slot .. ":" .. (item or "")) or nil
+end
+local function cycle(dir)
+  local list = { 1, 3, 15, 5, 9, 10, 6, 7, 8, 16, 17 }
+  local i = 1
+  for k, v in ipairs(list) do if v == nw.slot then i = k end end
+  nw.slot = list[(i - 1 + dir) % #list + 1]
+  showPiece()
+end
+pPrev:SetScript("OnClick", function() cycle(-1) end)
+pNext:SetScript("OnClick", function() cycle(1) end)
+local pieceWidgets = { pLabel, pPrev, nw.pIcon, nw.pText, pNext }
+
 local cLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); cLabel:SetPoint("TOPLEFT", 18, -124)
 cLabel:SetText("Composants")
 local cHint = nw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); cHint:SetPoint("LEFT", cLabel, "RIGHT", 8, 0)
@@ -351,6 +415,7 @@ end
 
 local function refreshNew()
   if not nw.prof then return end
+  if nw.prof == 333 and nw.slot then showPiece() end
   local q = math.max(1, tonumber(nw.qty:GetText()) or 1)
   local o = { prof = nw.prof, recipe = nw.recipe, qty = q }
   local list, all = Ord.Components(o)
@@ -391,7 +456,7 @@ nw.qty:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 send:SetScript("OnClick", function()
   local why = strtrim(((nw.why:GetText() or ""):gsub("[\r\n]+", " ")))
   if why == "" then BF.Print("Ajoute une petite explication à ta commande."); nw.why:SetFocus(); return end
-  Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why)
+  Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why, nw.prof == 333 and nw.piece or nil)
   nw:Hide()
   if Ord.ShowOrders then Ord.ShowOrders() end
 end)
@@ -404,6 +469,12 @@ function Ord.OpenNew(prof, recipe)
   nw.sub:SetText(("%s · niveau %s · %s"):format(Craft.PROF_NAMES[prof] or prof, (L and L:GetRequiredSkill(prof, recipe)) or "?",
     Craft.CategoryOf(prof, recipe)))
   nw.qty:SetText("1"); nw.why:SetText("")
+  -- enchantement : une pièce, pas de quantité
+  local single = prof == 333
+  for _, w in ipairs({ qLabel, minus, plus, nw.qty }) do w:SetShown(not single) end
+  for _, w in ipairs(pieceWidgets) do w:SetShown(single) end
+  nw.piece = nil
+  if single then nw.slot = Ord.SlotFor(recipe); showPiece() end
   -- collée à droite de la fenêtre Browz Forever si elle est ouverte
   nw:ClearAllPoints()
   local main = BF.MainFrame
@@ -533,7 +604,12 @@ local function actionsFor(o)
       end }
     end
   elseif crafting then
-    if s == "prise" then
+    if s == "prise" and Ord.IsEnchant(o) then
+      a.b1 = { "Comment enchanter ?", function()
+        BF.Print(("Ouvre un échange avec %s : sa pièce se met toute seule dans la case du bas (« Ne sera pas échangé »), "
+          .. "puis clique sur le bouton |cffffd100Enchanter|r sous la fenêtre d'échange, et validez l'échange."):format(short(o.who)))
+      end }
+    elseif s == "prise" then
       if Ord.HasCrafted(o) then
         a.b1 = { "Craft fait", function() Ord.Crafted(o) end }
       else
@@ -614,8 +690,11 @@ local function fillView()
   if o.crafter == me() and o.status == "prise" then
     lines[#lines + 1] = ("Fabriqué : |cffffffff%d / %d|r (compté tout seul à chaque craft)"):format(o.made or 0, o.qty or 1)
   end
+  if o.piece then lines[#lines + 1] = "Pièce à enchanter : |cffffffff" .. (Ord.PieceText(o) or "?") .. "|r" end
   if o.why then lines[#lines + 1] = "|cffffd100Explication :|r " .. o.why end
   if o.note then lines[#lines + 1] = "|cffff9933" .. o.note .. "|r" end
+  local whyNot = o.status == "ouverte" and o.who ~= me() and Craft.WhyNot(me(), o.prof, o.recipe)
+  if whyNot then lines[#lines + 1] = "|cffff5555Tu ne peux pas la prendre :|r " .. whyNot end
   ov.info:SetText(table.concat(lines, "\n"))
   local list = Ord.Components(o)
   for i, b in ipairs(ov.comps) do
@@ -739,8 +818,11 @@ local function showDetail()
   }
   if o.crafter then lines[#lines + 1] = "Artisan : " .. short(o.crafter) end
   if (o.fee or 0) > 0 then lines[#lines + 1] = "Commission : " .. money(o.fee) end
+  if o.piece then lines[#lines + 1] = "Pièce à enchanter : |cffffffff" .. (Ord.PieceText(o) or "?") .. "|r" end
   if o.why then lines[#lines + 1] = "|cffffd100Explication :|r " .. o.why end
   if o.note then lines[#lines + 1] = "|cffff9933" .. o.note .. "|r" end
+  local whyNot = o.status == "ouverte" and o.who ~= me() and Craft.WhyNot(me(), o.prof, o.recipe)
+  if whyNot then lines[#lines + 1] = "|cffff5555Tu ne peux pas la prendre :|r " .. whyNot end
   lines[#lines + 1] = ""
   lines[#lines + 1] = "|cffffd100Composants|r (il en faut · BDG/sacs)"
   local comps, all = Ord.Components(o)
@@ -750,7 +832,7 @@ local function showDetail()
   end
   lines[#lines + 1] = Craft.COMP_LEGEND
   local mine, crafting = o.who == me(), o.crafter == me()
-  if not all and (o.status == "ouverte" or o.status == "proposee" or (crafting and o.status == "prise")) then
+  if not all and not whyNot and (o.status == "ouverte" or o.status == "proposee" or (crafting and o.status == "prise")) then
     lines[#lines + 1] = ""
     if crafting or (o.status == "ouverte" and not mine) then
       lines[#lines + 1] = "|cffff9933Il manque des composants en BDG :|r fournis-les toi-même, vois avec " .. short(o.who) ..
@@ -884,6 +966,58 @@ mf:SetScript("OnEvent", function(_, e)
   end
 end)
 
+-- Enchantement pendant l'échange --------------------------------------------------------------------
+-- Demandeur : sa pièce va dans la case 7 (« Ne sera pas échangé »). Enchanteur : un bouton sécurisé lance le sort
+-- et le pose sur cette case (macro : /cast puis /click sur la case du partenaire).
+function Ord.PlacePiece(o)
+  local slot, item = Ord.PieceOf(o)
+  if GetTradePlayerItemLink and GetTradePlayerItemLink(7) then return end
+  ClearCursor()
+  if slot and item and GetInventoryItemID("player", slot) == item then
+    PickupInventoryItem(slot)
+  elseif item then
+    for bag = 0, (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) do
+      for i = 1, C_Container.GetContainerNumSlots(bag) do
+        if C_Container.GetContainerItemID(bag, i) == item then C_Container.PickupContainerItem(bag, i); break end
+      end
+      if CursorHasItem() then break end
+    end
+  elseif slot then
+    PickupInventoryItem(slot)
+  end
+  if CursorHasItem() then
+    ClickTradeButton(7)
+    BF.Print(("Ta pièce (%s) est dans la case du bas : elle ne sera pas échangée, seulement enchantée.")
+      :format(Ord.PieceText(o) or "?"))
+  else
+    BF.Print(("Mets la pièce à enchanter (%s) dans la case du bas de l'échange."):format(Ord.PieceText(o) or "?"))
+  end
+  if CursorHasItem() then ClearCursor() end
+end
+
+local enchantBtn
+function Ord.ShowEnchantButton(o)
+  if InCombatLockdown() or not TradeFrame then return end
+  if not enchantBtn then
+    enchantBtn = CreateFrame("Button", "BrowzForeverEnchantButton", TradeFrame, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    enchantBtn:SetSize(260, 26)
+    enchantBtn:RegisterForClicks("AnyUp", "AnyDown")
+    enchantBtn:SetAttribute("type", "macro")
+    enchantBtn:HookScript("OnClick", function(self) if self.order then self.order.enchanted = true end end)
+  end
+  local name = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(o.recipe)) or (GetSpellInfo and GetSpellInfo(o.recipe))
+  if not name then BF.Print("Sort d'enchantement introuvable : lance-le à la main sur la case du bas."); return end
+  enchantBtn:ClearAllPoints()
+  enchantBtn:SetPoint("TOP", TradeFrame, "BOTTOM", 0, -4)
+  enchantBtn:SetAttribute("macrotext", "/cast " .. name .. "\n/click TradeRecipientItem7ItemButton")
+  enchantBtn:SetText("Enchanter : " .. (Ord.PieceText(o) or name))
+  enchantBtn.order = o
+  enchantBtn:Show()
+end
+function Ord.HideEnchantButton()
+  if enchantBtn and not InCombatLockdown() then enchantBtn:Hide(); enchantBtn.order = nil end
+end
+
 -- Échange : les deux connectés -------------------------------------------------------------------
 local trading, tradeDone
 local tf = CreateFrame("Frame")
@@ -900,6 +1034,13 @@ tf:SetScript("OnEvent", function(_, e, a1, a2)
     local o = Ord.List(function(x)
       return x.crafter == me() and short(x.who) == partner and (x.status == "prise" or x.status == "fabriquee" or x.status == "payee")
     end)[1]
+    if o and Ord.IsEnchant(o) and o.status == "prise" then
+      trading = o
+      C_Timer.After(0.3, function() Ord.ShowEnchantButton(o) end)
+      BF.Print(("Échange avec %s pour « %s » : attends que sa pièce soit dans la case du bas, puis clique sur "
+        .. "|cffffd100Enchanter|r et validez l'échange."):format(partner, Ord.Name(o)))
+      return
+    end
     if o then
       local item = Craft.CraftedItem(o.prof, o.recipe)
       if item and bagCount(item) > 0 then
@@ -910,6 +1051,18 @@ tf:SetScript("OnEvent", function(_, e, a1, a2)
             :format(partner, Ord.Name(o), (o.fee or 0) > 0 and o.status ~= "payee" and (" (commission attendue : " .. money(o.fee) .. ")") or ""))
         end)
       end
+      return
+    end
+    -- demandeur d'un enchantement : ma pièce dans la case « Ne sera pas échangé », la commission s'il y en a une
+    o = Ord.List(function(x)
+      return x.who == me() and short(x.crafter or "") == partner and Ord.IsEnchant(x) and x.status == "prise"
+    end)[1]
+    if o then
+      trading = o
+      C_Timer.After(0.3, function()
+        Ord.PlacePiece(o)
+        if (o.fee or 0) > 0 and SetTradeMoney and GetMoney() >= o.fee then pcall(SetTradeMoney, o.fee) end
+      end)
       return
     end
     -- demandeur : je paie la commission
@@ -930,11 +1083,24 @@ tf:SetScript("OnEvent", function(_, e, a1, a2)
   elseif e == "TRADE_CLOSED" then
     local o = trading
     trading = nil
+    if Ord.HideEnchantButton then Ord.HideEnchantButton() end
     C_Timer.After(0.5, function()
-      if o and tradeDone then
-        -- échange complet = objet remis et commission payée
-        if o.crafter == me() then Ord.Delivered(o, "par échange") else update(o, "livree") end
+      if not (o and tradeDone) then return end
+      if Ord.IsEnchant(o) then
+        -- enchantement : c'est l'enchanteur qui valide (il sait s'il a lancé le sort pendant l'échange)
+        if o.crafter == me() and (o.enchanted or (o.made or 0) > 0) then
+          o.enchanted = nil
+          Ord.Delivered(o, "enchantée pendant l'échange")
+        end
+        local nxt = Ord.List(function(x)
+          return Ord.IsEnchant(x) and x.status == "prise" and x.id ~= o.id
+            and ((o.crafter == me() and x.crafter == me() and x.who == o.who) or (x.who == me() and x.crafter == o.crafter))
+        end)[1]
+        if nxt then BF.Print(("Enchantement suivant : « %s ». Rouvrez un échange."):format(Ord.Name(nxt))) end
+        return
       end
+      -- échange complet = objet remis et commission payée
+      if o.crafter == me() then Ord.Delivered(o, "par échange") else update(o, "livree") end
     end)
   end
 end)

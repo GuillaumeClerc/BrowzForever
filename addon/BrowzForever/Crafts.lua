@@ -382,6 +382,30 @@ function Craft.CanCraft(name, prof, id)
   end
   return false
 end
+-- Pourquoi ce personnage ne peut pas prendre la commande (nil s'il peut) : à afficher aux artisans
+function Craft.WhyNot(name, prof, id)
+  local L = Craft.Lib()
+  local recipe = Craft.RecipeName(prof, id)
+  local pname = PROF_NAMES[prof] or "ce métier"
+  for _, w in ipairs(Craft.CraftersFor(prof, id)) do
+    if w.name == name then
+      if w.kind == "metier" then
+        return ("Ton niveau de %s n'est pas connu : ouvre une fois ta fenêtre de %s."):format(pname, pname)
+      end
+      return nil
+    end
+  end
+  local lvl = (cardLevels()[name] or {})[prof]
+  local learned = ((crafters()[name] or {}).profs or {})[prof]
+  if not lvl and not learned then return ("Tu n'as pas le métier %s."):format(pname) end
+  local need = L and L:GetRequiredSkill(prof, id) or 0
+  lvl = lvl or (learned and tonumber(learned.s)) or 0
+  if lvl < need then
+    return ("Il faut %s niveau %d pour « %s » (tu es niveau %d)."):format(pname, need, recipe, lvl)
+  end
+  return ("Il te manque la recette « %s »."):format(recipe)
+end
+
 function Craft.RecipeName(prof, id)
   local L = Craft.Lib()
   return (L and L:GetName(prof, id)) or ("recette " .. tostring(id))

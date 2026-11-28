@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT_VERSION = 16                             # à publier sur GitHub avec l'étiquette « client-v16 »
+CLIENT_VERSION = 17                             # à publier sur GitHub avec l'étiquette « client-v17 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -461,14 +461,16 @@ def parse_request(s):
 
 
 def parse_order(s):
-    """Commande de craft : 1^id^demandeur^heure^métier^recette^quantité^explication^statut^artisan^commission^modif^note"""
+    """Commande de craft : 1^id^demandeur^heure^métier^recette^quantité^explication^statut^artisan^commission^modif^note^pièce
+    (pièce = « emplacement:objet » pour un enchantement)"""
     f = s.split("^")
     if len(f) < 12 or f[0] != "1":
         return None
     try:
         return {"id": f[1], "who": f[2], "t": int(f[3] or 0), "prof": int(f[4] or 0), "recipe": int(f[5] or 0),
                 "qty": int(f[6] or 1), "why": f[7].strip() or None, "status": f[8], "crafter": f[9].strip() or None,
-                "fee": int(f[10] or 0), "upd": int(f[11] or 0), "note": (f[12].strip() or None) if len(f) > 12 else None}
+                "fee": int(f[10] or 0), "upd": int(f[11] or 0), "note": (f[12].strip() or None) if len(f) > 12 else None,
+                "piece": (f[13].strip() or None) if len(f) > 13 else None}
     except ValueError:
         return None
 
@@ -938,7 +940,7 @@ def main():
                                             "prof": it.get("prof") or 0, "recipe": it.get("recipe") or 0,
                                             "qty": it.get("qty") or 1, "why": it.get("why"), "status": it.get("status"),
                                             "crafter": it.get("crafter"), "fee": it.get("fee") or 0,
-                                            "upd": it.get("upd") or 0, "note": it.get("note")}
+                                            "upd": it.get("upd") or 0, "note": it.get("note"), "piece": it.get("piece")}
                 if orders:
                     sender.push("orders", orders)
                 crafts = {}
