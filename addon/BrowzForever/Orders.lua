@@ -299,7 +299,7 @@ plus:SetPoint("LEFT", nw.qty, "RIGHT", 4, 0); plus:SetText("+")
 local cLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); cLabel:SetPoint("TOPLEFT", 18, -124)
 cLabel:SetText("Composants")
 local cHint = nw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); cHint:SetPoint("LEFT", cLabel, "RIGHT", 8, 0)
-cHint:SetText("(il en faut · en BDG)")
+cHint:SetText(Craft.COMP_LEGEND)
 nw.comps = {}
 for i = 1, 8 do
   local col, line = (i - 1) % 2, math.floor((i - 1) / 2)
@@ -359,8 +359,8 @@ local function refreshNew()
     if c then
       b:SetItem(c.id, c.n)
       b.label:SetText(itemName(c.id))
-      local ok = c.bank >= c.n
-      b.stock:SetText(("%s%d|r |cff999999/ %d en BDG|r"):format(ok and "|cff33ff33" or "|cffff5555", c.n, c.bank))
+      b.stock:SetText(("%s%d|r |cff999999· BDG %d · sacs %d|r"):format(Craft.CompColor(c.n, c.bank, bagCount(c.id)), c.n, c.bank,
+        bagCount(c.id)))
       b:Show(); b.label:Show(); b.stock:Show()
     else
       b:Hide(); b.label:Hide(); b.stock:Hide()
@@ -369,7 +369,7 @@ local function refreshNew()
   if #list == 0 then
     nw.compState:SetText("|cff999999Composants inconnus pour cette recette.|r")
   elseif all then
-    nw.compState:SetText("|cff33ff33Tout est en BDG : ces composants serviront pour ta commande.|r")
+    nw.compState:SetText("|cff4fa3ffTout est en BDG : ces composants serviront pour ta commande.|r")
   else
     nw.compState:SetText("|cffff9933Il manque des composants en BDG.|r Dépose-les (la commande se met à jour toute " ..
       "seule), ou l'artisan s'en chargera, éventuellement contre une commission.")
@@ -418,6 +418,7 @@ function Ord.OpenNew(prof, recipe)
 end
 local nwItems = CreateFrame("Frame")
 nwItems:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+nwItems:RegisterEvent("BAG_UPDATE_DELAYED")
 nwItems:SetScript("OnEvent", function() if nw:IsShown() then refreshNew() end end)
 
 -- Commission : petite fenêtre de saisie (en pièces d'or)
@@ -579,7 +580,7 @@ ov.info:SetJustifyH("LEFT"); ov.info:SetJustifyV("TOP"); ov.info:SetSpacing(3)
 ov.cLabel = ov:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ov.cLabel:SetPoint("TOPLEFT", ov.info, "BOTTOMLEFT", 0, -12); ov.cLabel:SetText("Composants")
 ov.cHint = ov:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); ov.cHint:SetPoint("LEFT", ov.cLabel, "RIGHT", 8, 0)
-ov.cHint:SetText("(il en faut · en BDG · dans tes sacs)")
+ov.cHint:SetText(Craft.COMP_LEGEND)
 ov.comps = {}
 for i = 1, 8 do
   local col, line = (i - 1) % 2, math.floor((i - 1) / 2)
@@ -621,7 +622,7 @@ local function fillView()
     local c = list[i]
     if c then
       b:SetItem(c.id, c.n); b.label:SetText(itemName(c.id))
-      b.stock:SetText(("%s%d|r |cff999999· BDG %d · sacs %d|r"):format(c.bank >= c.n and "|cff33ff33" or "|cffff5555", c.n, c.bank, bagCount(c.id)))
+      b.stock:SetText(("%s%d|r |cff999999· BDG %d · sacs %d|r"):format(Craft.CompColor(c.n, c.bank, bagCount(c.id)), c.n, c.bank, bagCount(c.id)))
       b:Show(); b.label:Show(); b.stock:Show()
     else b:Hide(); b.label:Hide(); b.stock:Hide() end
   end
@@ -741,11 +742,13 @@ local function showDetail()
   if o.why then lines[#lines + 1] = "|cffffd100Explication :|r " .. o.why end
   if o.note then lines[#lines + 1] = "|cffff9933" .. o.note .. "|r" end
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "|cffffd100Composants|r (il en faut · en BDG)"
+  lines[#lines + 1] = "|cffffd100Composants|r (il en faut · BDG/sacs)"
   local comps, all = Ord.Components(o)
   for _, c in ipairs(comps) do
-    lines[#lines + 1] = ("%s%d × %s|r  (%d)"):format(c.bank >= c.n and "|cff33ff33" or "|cffff5555", c.n, itemName(c.id), c.bank)
+    lines[#lines + 1] = ("%s%d × %s|r  (%d/%d)"):format(Craft.CompColor(c.n, c.bank, bagCount(c.id)), c.n, itemName(c.id), c.bank,
+      bagCount(c.id))
   end
+  lines[#lines + 1] = Craft.COMP_LEGEND
   local mine, crafting = o.who == me(), o.crafter == me()
   if not all and (o.status == "ouverte" or o.status == "proposee" or (crafting and o.status == "prise")) then
     lines[#lines + 1] = ""

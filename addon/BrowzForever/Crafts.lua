@@ -547,6 +547,21 @@ BF.commands["recettes"] = function()
   end
 end
 
+-- Code couleur d'un composant (il en faut n ; bdg en banque ; sacs dans mes sacs) :
+--   vert : tout est dans tes sacs ; bleu : tout est en BDG (fais une demande de retrait) ;
+--   orange : une partie dans les sacs et/ou la BDG ; rouge : rien nulle part
+local COMP_COLORS = { vert = "|cff33ff33", bleu = "|cff4fa3ff", orange = "|cffff9933", rouge = "|cffff4444" }
+function Craft.CompColor(n, bdg, sacs)
+  bdg, sacs = bdg or 0, sacs or 0
+  if sacs >= n then return COMP_COLORS.vert, "vert" end
+  if bdg >= n then return COMP_COLORS.bleu, "bleu" end
+  if bdg + sacs > 0 then return COMP_COLORS.orange, "orange" end
+  return COMP_COLORS.rouge, "rouge"
+end
+Craft.COMP_LEGEND = "|cff33ff33sacs|r · |cff4fa3ffBDG (demande)|r · |cffff9933en partie|r · |cffff4444rien|r"
+local function bags(id) return (C_Item.GetItemCount and C_Item.GetItemCount(id, false)) or 0 end
+Craft.BagCount = bags
+
 -- Bouton-icône d'objet : infobulle du jeu au survol, Maj+clic = lien dans le chat --------------------
 function Craft.ItemButton(parent, size)
   local b = CreateFrame("Button", nil, parent)
@@ -680,7 +695,7 @@ local dText = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 dText:SetPoint("TOPLEFT", dIcon, "BOTTOMLEFT", 0, -10); dText:SetPoint("RIGHT", view, "RIGHT", -16, 0)
 dText:SetJustifyH("LEFT"); dText:SetJustifyV("TOP"); dText:SetSpacing(2)
 local compLabel = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-compLabel:SetPoint("TOPLEFT", dText, "BOTTOMLEFT", 0, -10); compLabel:SetText("Composants (survol : détail ; chiffre : en BDG)")
+compLabel:SetPoint("TOPLEFT", dText, "BOTTOMLEFT", 0, -10); compLabel:SetText("Composants (survol : détail)")
 local compBtns = {}
 for i = 1, 8 do
   local b = Craft.ItemButton(view, 30)
@@ -735,12 +750,13 @@ local function showDetail()
     local b = compBtns[i]
     if not b then break end
     b:SetItem(g.id, g.n)
-    local ok = g.bank >= g.n
-    if not ok then all = false end
-    b.bank:SetText((ok and "|cff33ff33" or "|cffff5555") .. g.bank .. "|r")
+    local col = Craft.CompColor(g.n, g.bank, bags(g.id))
+    if g.bank < g.n then all = false end
+    b.bank:SetText(col .. g.bank .. "/" .. bags(g.id) .. "|r")
     b:Show()
   end
-  dStatus:SetText(all and "|cff33ff33Tout est en BDG.|r" or "|cffff9933Il manque des composants en BDG.|r")
+  dStatus:SetText((all and "|cff4fa3ffTout est en BDG.|r" or "|cffff9933Il manque des composants en BDG.|r") ..
+    "\n|cff999999chiffres : BDG/sacs · |r" .. Craft.COMP_LEGEND)
 end
 
 local function refreshRows()
@@ -869,6 +885,7 @@ Craft.OnChange(Craft.Refresh)
 if BF.Bank and BF.Bank.OnChange then BF.Bank.OnChange(Craft.Refresh) end
 local itemFrame = CreateFrame("Frame")
 itemFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+itemFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 local itemPending
 itemFrame:SetScript("OnEvent", function()
   if itemPending or not view:IsVisible() then return end
