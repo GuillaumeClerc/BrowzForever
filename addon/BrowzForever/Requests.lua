@@ -546,10 +546,11 @@ local function setView(v) view = v; for k, fr in pairs(views) do fr:SetShown(k =
   for k, b in pairs(switch) do if k == v then b:LockHighlight() else b:UnlockHighlight() end end
   Req.Refresh()
 end
-local defs = { { "mine", "Mes demandes" }, { "guild", "Demandes de la guilde" } }
+-- en cours : mes demandes / celles de la guilde ; terminées (livrées, refusées, annulées) : l'historique
+local defs = { { "mine", "Mes demandes" }, { "guild", "De la guilde" }, { "hist", "Historique" } }
 for i, d in ipairs(defs) do
-  local b = button(panel, d[2], 200, function() setView(d[1]) end)
-  b:SetPoint("TOPLEFT", 16 + (i - 1) * 208, -32)
+  local b = button(panel, d[2], 135, function() setView(d[1]) end)
+  b:SetPoint("TOPLEFT", 16 + (i - 1) * 141, -32)
   switch[d[1]] = b
   local fr = CreateFrame("Frame", nil, panel)
   fr:SetPoint("TOPLEFT", 0, -60); fr:SetPoint("BOTTOMRIGHT")
@@ -827,7 +828,7 @@ local function makeList(parent, n, withButtons)
   local rows = {}
   for i = 1, n do
     local r = CreateFrame("Frame", nil, parent)
-    r:SetSize(W - 40, 2 * ROW); r:SetPoint("TOPLEFT", 20, -4 - (i - 1) * (2 * ROW + 2))
+    r:SetSize(W - 52, 2 * ROW); r:SetPoint("TOPLEFT", 20, -4 - (i - 1) * (2 * ROW + 2))
     r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0.06)
     r.top = label(r); r.top:SetPoint("TOPLEFT", 6, -4); r.top:SetPoint("RIGHT", -190, 0)
     r.bottom = label(r, "GameFontHighlightSmall"); r.bottom:SetPoint("BOTTOMLEFT", 6, 5); r.bottom:SetPoint("RIGHT", -190, 0)
@@ -839,11 +840,23 @@ local function makeList(parent, n, withButtons)
     r:SetScript("OnLeave", function(self) self.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0.06) end)
     rows[i] = r
   end
+  -- défilement : molette sur la liste, ou la barre à droite (plus de 6 demandes)
+  local sb = CreateFrame("Slider", nil, parent, "UIPanelScrollBarTemplate")
+  sb:SetPoint("TOPLEFT", rows[1], "TOPRIGHT", 6, -16)
+  sb:SetPoint("BOTTOMLEFT", rows[n], "BOTTOMRIGHT", 6, 16)
+  sb:SetMinMaxValues(0, 0); sb:SetValueStep(1); sb:SetObeyStepOnDrag(true); sb:SetValue(0)
+  sb:SetScript("OnValueChanged", function() if Req.Refresh then Req.Refresh() end end)
+  parent:EnableMouseWheel(true)
+  parent:SetScript("OnMouseWheel", function(_, d) sb:SetValue(sb:GetValue() - d) end)
+  rows.scroll = sb
   return rows
 end
 local mineRows = makeList(views.mine, 6)
 local guildRows = makeList(views.guild, 6)
 local guildNote = label(views.guild, "GameFontDisable"); guildNote:SetPoint("TOPLEFT", 24, -10)
+local histRows = makeList(views.hist, 6)
+local histNote = label(views.hist, "GameFontDisable"); histNote:SetPoint("TOPLEFT", 24, -10)
+local mineNote = label(views.mine, "GameFontDisable"); mineNote:SetPoint("TOPLEFT", 24, -10)
 
 local function statusText(r)
   local st = STATUS[r.status]
@@ -854,7 +867,7 @@ end
 local function fillRow(row, r, mode)
   row:Show(); row.r = r
   local when = BF.Ago(r.t)
-  if mode == "mine" then
+  if mode == "mine" or (mode == "hist" and r.who == BF.MyName()) then
     row.top:SetText(Req.ItemsText(r.items))
     row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  « " .. r.why .. " »") or ""))
   else
@@ -877,6 +890,20 @@ local function fillRow(row, r, mode)
   end
 end
 
+-- remplit les lignes à partir de la position de la barre de défilement
+local function fillList(rows, list, mode)
+  local sb = rows.scroll
+  local maxOff = math.max(0, #list - #rows)
+  sb:SetMinMaxValues(0, maxOff)
+  if sb:GetValue() > maxOff then sb:SetValue(maxOff) end
+  sb:SetShown(maxOff > 0)
+  local off = math.floor(sb:GetValue() + 0.5)
+  for i, row in ipairs(rows) do
+    local r = list[i + off]
+    if r then fillRow(row, r, mode) else row:Hide() end
+  end
+end
+
 function Req.Refresh()
   if not panel:IsShown() then
     if Req.side and Req.side:IsShown() then Req.RefreshSide() end
@@ -884,12 +911,23 @@ function Req.Refresh()
     return
   end
   -- listes
-  local mine = Req.List(function(r) return r.who == BF.MyName() end)
-  for i, row in ipairs(mineRows) do if mine[i] then fillRow(row, mine[i], "mine") else row:Hide() end end
+  local mine = Req.List(function(r) return r.who == BF.MyName() and not FINAL[r.status] end)
+  fillList(mineRows, mine, "mine")
+  mineNote:SetText(#mine == 0 and "Aucune demande en cours. Les demandes terminées sont dans Historique." or "")
   local open = Req.List(function(r) return not FINAL[r.status] end)
-  for i, row in ipairs(guildRows) do if open[i] then fillRow(row, open[i], "guild") else row:Hide() end end
+  fillList(guildRows, open, "guild")
   guildNote:SetText(#open == 0 and "Aucune demande en cours." or (BF.IsOfficer() and "" or "Seuls les officiers peuvent accepter ou refuser."))
-  switch.guild:SetText(("Demandes de la guilde (%d)"):format(#open))
+  -- historique : terminées depuis 30 jours ; les miennes, toutes pour un officier ; les plus récentes d'abord
+  local function last(r) return (r.upd and r.upd > 0) and r.upd or (r.t or 0) end
+  local hist = Req.List(function(r)
+    return FINAL[r.status] and (r.who == BF.MyName() or BF.IsOfficer()) and GetServerTime() - last(r) < 30 * 86400
+  end)
+  table.sort(hist, function(a, b) return last(a) > last(b) end)
+  fillList(histRows, hist, "hist")
+  histNote:SetText(#hist == 0 and "Rien de terminé ces 30 derniers jours." or "")
+  switch.mine:SetText(("Mes demandes (%d)"):format(#mine))
+  switch.guild:SetText(("De la guilde (%d)"):format(#open))
+  switch.hist:SetText(("Historique (%d)"):format(#hist))
   if Req.side and Req.side:IsShown() then Req.RefreshSide() end
   Req.RefreshCart()
 end
@@ -937,11 +975,20 @@ function Req.ShowSide()
   Req.RefreshSide()
 end
 
+local sideOff = 0
 function Req.RefreshSide()
   local s = Req.side
   local open = Req.List(function(r) return r.status == "attente" or mineToDeliver(r) end)
+  sideOff = math.max(0, math.min(sideOff, #open - #sideRows))
+  if not s.wheel then       -- molette sur le panneau : plus de 5 demandes
+    s.wheel = true
+    s:EnableMouseWheel(true)
+    s:SetScript("OnMouseWheel", function(_, d) sideOff = sideOff - d; Req.RefreshSide() end)
+    s.more = s:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); s.more:SetPoint("TOPRIGHT", -14, -296)
+  end
+  s.more:SetText(#open > #sideRows and ("%d–%d sur %d (molette)"):format(sideOff + 1, math.min(#open, sideOff + #sideRows), #open) or "")
   for i, row in ipairs(sideRows) do
-    local r = open[i]
+    local r = open[i + sideOff]
     row.r = r
     if r then
       row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.ItemsText(r.items))
