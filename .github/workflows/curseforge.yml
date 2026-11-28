@@ -1,0 +1,54 @@
+# Publie l'addon sur CurseForge quand on pousse une étiquette « addon-vX.Y.Z » (ex. addon-v0.18.2).
+# À régler une fois dans GitHub → Settings → Secrets and variables → Actions :
+#   - secret   CF_API_TOKEN  : jeton API CurseForge (authors.curseforge.com → API Tokens) ;
+#   - variable CF_PROJECT_ID : numéro du projet CurseForge (page du projet, encadré « About »).
+# La version du jeu est déduite de « ## Interface » du .toc (16001 → 1.60.1, la version Forever).
+name: Publier sur CurseForge
+
+on:
+  push:
+    tags: ["addon-v*"]
+
+jobs:
+  curseforge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zip de l'addon
+        id: pkg
+        run: |
+          version="${GITHUB_REF_NAME#addon-v}"
+          toc=addon/BrowzForever/BrowzForever.toc
+          tocver=$(grep -m1 '^## Version:' "$toc" | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
+          if [ "$tocver" != "$version" ]; then
+            echo "::error::L'étiquette dit $version mais le .toc dit $tocver : mets-les d'accord."; exit 1
+          fi
+          iface=$(grep -m1 '^## Interface:' "$toc" | sed 's/[^0-9]//g')
+          gamever="$((iface / 10000)).$(((iface / 100) % 100)).$((iface % 100))"
+          mkdir -p out && (cd addon && zip -qr "../out/BrowzForever-$version.zip" BrowzForever)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "gamever=$gamever" >> "$GITHUB_OUTPUT"
+
+      - name: Envoi sur CurseForge
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          GAMEVER: ${{ steps.pkg.outputs.gamever }}
+        run: |
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_PROJECT_ID" ]; then
+            echo "::error::Secret CF_API_TOKEN ou variable CF_PROJECT_ID manquant (voir l'en-tête du fichier)."; exit 1
+          fi
+          ids=$(curl -sf -H "X-Api-Token: $CF_API_TOKEN" https://wow.curseforge.com/api/game/versions \
+                | jq -c --arg v "$GAMEVER" '[.[] | select(.name == $v) | .id]')
+          if [ "$ids" = "[]" ] || [ -z "$ids" ]; then
+            echo "::error::Version du jeu $GAMEVER introuvable sur CurseForge."; exit 1
+          fi
+          notes=$(git log -1 --format=%B "$GITHUB_REF_NAME")
+          meta=$(jq -nc --arg n "$notes" --argjson g "$ids" --arg d "Browz Forever $VERSION" \
+                 '{changelog: $n, changelogType: "text", displayName: $d, gameVersions: $g, releaseType: "release"}')
+          curl -sf -H "X-Api-Token: $CF_API_TOKEN" \
+            -F "metadata=$meta" -F "file=@out/BrowzForever-$VERSION.zip" \
+            "https://wow.curseforge.com/api/projects/$CF_PROJECT_ID/upload-file"
+          echo "Envoyé : Browz Forever $VERSION pour WoW $GAMEVER."
