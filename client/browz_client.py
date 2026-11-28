@@ -87,10 +87,18 @@ def program_args(*extra):
     return [sys.executable, os.path.abspath(__file__), *extra]
 
 
+def fresh_env():
+    """Environnement pour relancer l'exe : sans ça, PyInstaller (exe en un seul fichier) croit lancer un sous-processus
+    de celui-ci et réutilise son dossier temporaire, effacé dès qu'il se ferme."""
+    env = dict(os.environ)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def spawn(*extra):
     import subprocess
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if not FROZEN else 0
-    subprocess.Popen(program_args(*extra), cwd=HERE, close_fds=True, creationflags=flags)
+    subprocess.Popen(program_args(*extra), cwd=HERE, close_fds=True, creationflags=flags, env=fresh_env())
 
 
 def open_settings():
@@ -220,8 +228,8 @@ def client_status():
     """État du client qui tourne : dict, {} si c'est une ancienne version muette, None s'il ne tourne pas."""
     import socket
     try:
-        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=0.3) as c:
-            c.settimeout(0.3)
+        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=2) as c:
+            c.settimeout(2)
             c.sendall(b"STAT")
             buf = b""
             while True:
@@ -393,10 +401,26 @@ def settings_window():
     def show(key, text, color):
         rows[key].config(text=text, fg=color)
 
-    def refresh():
+    def ask_status():          # dans un fil : la fenêtre ne gèle pas si le client met du temps à répondre
         st = client_status()
+        view["mute"] = view.get("mute", 0) + 1 if st == {} else 0
+        view["fresh"] = st
+        view["asking"] = False
+
+    def refresh():
+        if not view.get("asking"):
+            view["asking"] = True
+            threading.Thread(target=ask_status, daemon=True).start()
+        if "fresh" not in view:        # première réponse pas encore arrivée
+            root.after(100, refresh)
+            return
+        st = view["fresh"]
         view["status"] = st
-        if st is None:
+        if st == {} and view.get("mute", 0) < 3:
+            show("client", "● En marche (démarrage…)", ORANGE)
+            show("bot", "—", GREY)
+            show("attente", "—", GREY)
+        elif st is None:
             show("client", "● Arrêté" + (" (démarrage…)" if view["restarting"] else ""), ORANGE if view["restarting"] else RED)
             show("bot", "—", GREY)
             show("attente", "—", GREY)
@@ -437,9 +461,11 @@ def settings_window():
         show("version", "v%d" % run_v, GREY)
         root.after(1000, refresh)
 
-    refresh()
-    if view["status"] is None and configured(cfg) and FROZEN:   # le client devrait tourner : on le démarre
+    first = client_status()
+    view["fresh"] = view["status"] = first
+    if first is None and configured(cfg) and FROZEN:   # le client devrait tourner : on le démarre
         restart()
+    refresh()
     root.mainloop()
 
 
@@ -502,7 +528,7 @@ def check_update(lock):
     import subprocess
     if lock:
         lock.close()
-    subprocess.Popen([exe], cwd=HERE, close_fds=True)
+    subprocess.Popen([exe], cwd=HERE, close_fds=True, env=fresh_env())
     os._exit(0)
 
 
@@ -542,8 +568,8 @@ def single_instance():
                 msg = conn.recv(16)
                 if msg.startswith(b"STAT"):    # la fenêtre des réglages demande l'état du client
                     try:
-                        conn.sendall(json.dumps(STATUS, ensure_ascii=False).encode("utf-8"))
-                    except OSError:
+                        conn.sendall(json.dumps(STATUS, ensure_ascii=False, default=str).encode("utf-8"))
+                    except Exception:          # jamais de plantage du fil d'écoute (sinon plus de STOP non plus)
                         pass
                     conn.close()
                     continue
@@ -1205,7 +1231,7 @@ def main():
     if FROZEN and inst and os.path.exists(inst) and "--ici" not in sys.argv and \
             os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(os.path.abspath(inst)):
         import subprocess
-        subprocess.Popen([inst, *[a for a in sys.argv[1:]]], cwd=os.path.dirname(inst), close_fds=True)
+        subprocess.Popen([inst, *sys.argv[1:]], cwd=os.path.dirname(inst), close_fds=True, env=fresh_env())
         return
     if "--config" in sys.argv and client_status() is not None:
         settings_window()         # le client tourne déjà : on ouvre juste la fenêtre à côté
