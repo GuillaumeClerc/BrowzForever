@@ -224,26 +224,37 @@ def publish_address(url):
 
 
 # ---------------------------------------------------------------- fenêtre Browz Forever Companion
+STATUS_WHY = {"why": ""}     # fenêtre : pourquoi la dernière demande d'état n'a rien donné (diagnostic)
+
+
 def client_status():
     """État du client qui tourne : dict, {} si c'est une ancienne version muette, None s'il ne tourne pas."""
     import socket
+    buf = b""
     try:
         with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=2) as c:
             c.settimeout(2)
             c.sendall(b"STAT")
-            buf = b""
             while True:
                 chunk = c.recv(65536)
                 if not chunk:
                     break
                 buf += chunk
     except socket.timeout:
+        STATUS_WHY["why"] = "pas de réponse en 2 s (%d octets reçus)" % len(buf)
         return {}
-    except OSError:
+    except ConnectionRefusedError:
         return None
+    except OSError as e:
+        STATUS_WHY["why"] = "erreur %s" % e
+        return None if not buf else {}
+    if not buf:
+        STATUS_WHY["why"] = "réponse vide"
+        return {}
     try:
-        return json.loads(buf.decode("utf-8")) if buf else {}
-    except ValueError:
+        return json.loads(buf.decode("utf-8"))
+    except ValueError as e:
+        STATUS_WHY["why"] = "réponse illisible (%s) : %r" % (e, buf[:60])
         return {}
 
 
@@ -425,7 +436,10 @@ def settings_window():
             show("bot", "—", GREY)
             show("attente", "—", GREY)
         elif not st:
-            show("client", "● En marche (ancienne version : clique « Redémarrer le client » pour la mettre à jour)", ORANGE)
+            show("client", "● En marche, état illisible : %s. Clique « Redémarrer le client »." % STATUS_WHY["why"], ORANGE)
+            if not view.get("why_logged"):
+                view["why_logged"] = True
+                log("Fenêtre Companion : état du client illisible (%s)." % STATUS_WHY["why"])
             show("bot", "état inconnu", GREY)
             show("attente", "—", GREY)
         else:
@@ -569,8 +583,8 @@ def single_instance():
                 if msg.startswith(b"STAT"):    # la fenêtre des réglages demande l'état du client
                     try:
                         conn.sendall(json.dumps(STATUS, ensure_ascii=False, default=str).encode("utf-8"))
-                    except Exception:          # jamais de plantage du fil d'écoute (sinon plus de STOP non plus)
-                        pass
+                    except Exception as e:     # jamais de plantage du fil d'écoute (sinon plus de STOP non plus)
+                        log("État demandé par la fenêtre : réponse impossible (%r)." % e)
                     conn.close()
                     continue
                 try:
@@ -579,7 +593,8 @@ def single_instance():
                 except OSError:
                     pass
                 conn.close()
-            except OSError:
+            except OSError as e:
+                log("Port local du client fermé (%s) : la fenêtre ne pourra plus voir son état." % e)
                 return
             if msg.startswith(b"STOP"):
                 log("Un nouveau lancement du client prend la relève : arrêt de celui-ci.")
