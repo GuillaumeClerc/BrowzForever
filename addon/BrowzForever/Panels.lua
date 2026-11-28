@@ -227,7 +227,7 @@ end
 -- Lien du client pont (à copier avec Ctrl+C) -------------------------------------------------
 BF.DOWNLOAD_URL = "https://github.com/GuillaumeClerc/BrowzForever"
 StaticPopupDialogs["BROWZFOREVER_LIEN"] = {
-  text = "Browz Forever — lien du client (pont)\nPour les officiers qui envoient la banque sur Discord.\n(Ctrl+C pour copier, puis colle-le dans ton navigateur)",
+  text = "Browz Forever — lien du client (pont)\nPour les membres qui veulent faire tourner le pont (lien avec Discord).\n(Ctrl+C pour copier, puis colle-le dans ton navigateur)",
   button1 = CLOSE or "Fermer",
   hasEditBox = true, editBoxWidth = 320,
   OnShow = function(self)
