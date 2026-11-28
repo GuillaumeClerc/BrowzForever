@@ -1,7 +1,7 @@
 # Publie l'addon sur CurseForge quand on pousse une étiquette « addon-vX.Y.Z » (ex. addon-v0.18.2).
 # À régler une fois dans GitHub → Settings → Secrets and variables → Actions :
 #   - secret   CF_API_TOKEN  : jeton API CurseForge (authors.curseforge.com → API Tokens) ;
-#   - variable CF_PROJECT_ID : numéro du projet CurseForge (page du projet, encadré « About »).
+#   - (facultatif) variable CF_PROJECT_ID : numéro du projet CurseForge, 1837374 par défaut.
 # La version du jeu est déduite de « ## Interface » du .toc (16001 → 1.60.1, la version Forever).
 name: Publier sur CurseForge
 
@@ -33,7 +33,7 @@ jobs:
       - name: Envoi sur CurseForge
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID || '1837374' }}   # projet « Browz Forever - Addon »
           VERSION: ${{ steps.pkg.outputs.version }}
           GAMEVER: ${{ steps.pkg.outputs.gamever }}
         run: |
