@@ -68,7 +68,7 @@ jobs:
           meta=$(jq -nc --arg n "$notes" --argjson g "$ids" --arg d "Browz Forever $VERSION" \
                  '{changelog: $n, changelogType: "text", displayName: $d, gameVersions: $g, releaseType: "release"}')
           code=$(curl -s -o upload.json -w '%{http_code}' -H "X-Api-Token: $CF_API_TOKEN" \
-            -F "metadata=$meta" -F "file=@out/BrowzForever-$VERSION.zip" \
+            --form-string "metadata=$meta" -F "file=@out/BrowzForever-$VERSION.zip" \
             "https://wow.curseforge.com/api/projects/$CF_PROJECT_ID/upload-file")
           if [ "$code" -ge 400 ]; then
             echo "::error::Envoi refusé par CurseForge ($code) : $(head -c 500 upload.json | tr '\n' ' ')"; exit 1
