@@ -56,15 +56,21 @@ jobs:
           if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_PROJECT_ID" ]; then
             echo "::error::Secret CF_API_TOKEN ou variable CF_PROJECT_ID manquant (voir l'en-tête du fichier)."; exit 1
           fi
-          ids=$(curl -sf -H "X-Api-Token: $CF_API_TOKEN" https://wow.curseforge.com/api/game/versions \
-                | jq -c --arg v "$GAMEVER" '[.[] | select(.name == $v) | .id]')
+          code=$(curl -s -o versions.json -w '%{http_code}' -H "X-Api-Token: $CF_API_TOKEN" https://wow.curseforge.com/api/game/versions)
+          if [ "$code" -ge 400 ]; then
+            echo "::error::Liste des versions du jeu refusée ($code) : $(head -c 300 versions.json | tr '\n' ' ')"; exit 1
+          fi
+          ids=$(jq -c --arg v "$GAMEVER" '[.[] | select(.name == $v) | .id]' versions.json)
           if [ "$ids" = "[]" ] || [ -z "$ids" ]; then
             echo "::error::Version du jeu $GAMEVER introuvable sur CurseForge."; exit 1
           fi
           notes=$(git log -1 --format=%B | sed 's/\[publier\]//')
           meta=$(jq -nc --arg n "$notes" --argjson g "$ids" --arg d "Browz Forever $VERSION" \
                  '{changelog: $n, changelogType: "text", displayName: $d, gameVersions: $g, releaseType: "release"}')
-          curl -sf -H "X-Api-Token: $CF_API_TOKEN" \
+          code=$(curl -s -o upload.json -w '%{http_code}' -H "X-Api-Token: $CF_API_TOKEN" \
             -F "metadata=$meta" -F "file=@out/BrowzForever-$VERSION.zip" \
-            "https://wow.curseforge.com/api/projects/$CF_PROJECT_ID/upload-file"
+            "https://wow.curseforge.com/api/projects/$CF_PROJECT_ID/upload-file")
+          if [ "$code" -ge 400 ]; then
+            echo "::error::Envoi refusé par CurseForge ($code) : $(head -c 500 upload.json | tr '\n' ' ')"; exit 1
+          fi
           echo "Envoyé : Browz Forever $VERSION pour WoW $GAMEVER."
