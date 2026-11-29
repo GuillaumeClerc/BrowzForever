@@ -1089,8 +1089,8 @@ function showDetail(r, refreshOnly)
     end)
     -- explication complète (jusqu'à 150 caractères) : plusieurs lignes, place réservée au-dessus des boutons
     detail.why = label(detail); detail.why:SetPoint("TOPLEFT", 16, -352); detail.why:SetPoint("RIGHT", -16, 0)
-    detail.why:SetWordWrap(true); detail.why:SetJustifyV("TOP"); detail.why:SetHeight(76)
-    if detail.why.SetMaxLines then detail.why:SetMaxLines(6) end
+    detail.why:SetWordWrap(true); detail.why:SetJustifyV("TOP"); detail.why:SetHeight(84)
+    if detail.why.SetMaxLines then detail.why:SetMaxLines(7) end
     detail.b1 = button(detail, "Accepter", 100, function() if detail.r then Req.Accept(detail.r) end end)
     detail.b2 = button(detail, "Refuser", 100, function() if detail.r then Req.Refuse(detail.r) end end)
     detail.b2:SetPoint("BOTTOMRIGHT", -12, 12); detail.b1:SetPoint("RIGHT", detail.b2, "LEFT", -6, 0)
@@ -1123,7 +1123,7 @@ function showDetail(r, refreshOnly)
       row:Show()
     else row:Hide() end
   end
-  detail.why:SetText("|cffffd100Explication :|r " .. breakLong(r.why or "—"))
+  detail.why:SetText("|cffffd100Explication :|r\n" .. breakLong(r.why or "—"))   -- texte aligné sous le titre
   local canDecide = BF.IsOfficer() and r.status == "attente"
   detail.b1:SetShown(canDecide); detail.b2:SetShown(canDecide)
   if not detail.cancel then
