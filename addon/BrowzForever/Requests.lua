@@ -790,7 +790,7 @@ local CART_ROWS = 8
 -- enfant de UIParent (pas de la fenêtre principale) : sinon elle suit son plan et ne peut plus passer devant/derrière
 local cw = CreateFrame("Frame", "BrowzForeverRequestCart", UIParent, "BasicFrameTemplateWithInset")
 BF.MainFrame:HookScript("OnHide", function() cw:Hide() end)
-cw:SetSize(380, 490)
+cw:SetSize(404, 490)
 cw:SetFrameStrata("DIALOG")
 BF.Win.Movable(cw, "requestCart", BF.Win.NextToMain); BF.Win.Side(cw)
 cw:Hide()
@@ -850,6 +850,16 @@ for i = 1, CART_ROWS do
   cartRows[i] = r
 end
 local more = label(cw, "GameFontDisableSmall"); more:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28)
+-- barre de défilement à droite des objets : on voit où on en est dans la liste (molette ou glisser)
+local cartBar = CreateFrame("Slider", nil, cw, "UIPanelScrollBarTemplate")
+cartBar:SetScript("OnValueChanged", function() end)      -- AVANT toute valeur (celle du modèle provoque une erreur)
+cartBar:SetPoint("TOPLEFT", cw, "TOPLEFT", 374, -52 - 16)
+cartBar:SetPoint("BOTTOMLEFT", cw, "TOPLEFT", 374, -52 - CART_ROWS * 28 + 18)
+cartBar:SetMinMaxValues(0, 0); cartBar:SetValueStep(1); cartBar:SetObeyStepOnDrag(true); cartBar:SetValue(0)
+cartBar:SetScript("OnValueChanged", function(self, v)
+  v = math.floor(v + 0.5)
+  if v ~= (Req.cartOff or 0) then Req.cartOff = v; Req.RefreshCart() end
+end)
 -- Titre en haut (prérempli avec les objets, à raccourcir si on veut), explication en bas dans une grande zone
 local titleLabel = label(cw, "GameFontNormal"); titleLabel:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28 - 16)
 titleLabel:SetText("Titre")
@@ -953,6 +963,9 @@ function Req.RefreshCart()
       row:Show()
     else row:Hide() end
   end
+  local maxOff = math.max(0, #cartOrder - CART_ROWS)
+  cartBar:SetShown(maxOff > 0); cartBar:SetMinMaxValues(0, maxOff)
+  if math.floor(cartBar:GetValue() + 0.5) ~= Req.cartOff then cartBar:SetValue(Req.cartOff) end
   more:SetText(#cartOrder > CART_ROWS and ("Objets %d à %d sur %d — molette pour faire défiler")
     :format(Req.cartOff + 1, math.min(#cartOrder, Req.cartOff + CART_ROWS), #cartOrder) or "")
   refreshAutoTitle()
@@ -1027,7 +1040,8 @@ function showDetail(r)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
     detail:SetSize(360, 440); detail:SetFrameStrata("DIALOG")
-    BF.Win.Movable(detail, "requestDetail", function(fr) BF.Win.Center(fr, 0, 40) end)
+    -- collée à droite de la fenêtre principale, comme les autres (nouvelle clé : l'ancienne position pouvait être hors écran)
+    BF.Win.Movable(detail, "requestDetail2", BF.Win.NextToMain)
     detail.title = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); detail.title:SetPoint("TOP", 0, -5)
     detail.head = label(detail); detail.head:SetPoint("TOPLEFT", 16, -32); detail.head:SetPoint("RIGHT", -16, 0)
     detail.head:SetWordWrap(true); detail.head:SetJustifyV("TOP")
