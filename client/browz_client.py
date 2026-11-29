@@ -237,8 +237,14 @@ def client_status():
     """État du client qui tourne : dict, {} si c'est une ancienne version muette, None s'il ne tourne pas."""
     import socket
     buf = b""
+    # Sous Windows, se connecter à un port où personne n'écoute n'échoue qu'au bout d'environ 2 s (« refusé » après
+    # plusieurs essais) : un échec ou un délai dépassé PENDANT la connexion veut donc dire « client arrêté ».
     try:
-        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=2) as c:
+        c = socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=5)
+    except OSError:
+        return None
+    try:
+        with c:
             c.settimeout(2)
             c.sendall(b"STAT")
             while True:
