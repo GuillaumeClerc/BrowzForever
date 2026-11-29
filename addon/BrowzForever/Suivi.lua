@@ -146,7 +146,7 @@ for i = 1, ROWS do
     -- Maj+clic sur un composant : son lien dans le chat
     if self.itemId and IsModifiedClick("CHATLINK") then
       local _, link = C_Item.GetItemInfo(self.itemId)
-      if link then ChatEdit_InsertLink(link) end
+      if link and BF.InsertChatLink then BF.InsertChatLink(link) end
       return
     end
     if self.order and Ord.OpenView then Ord.OpenView(self.order) end

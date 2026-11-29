@@ -16,6 +16,7 @@ local STATUS = {
   attente  = { "En attente", "|cffffd100" },
   acceptee = { "Acceptée", "|cff66ccff" },
   retiree  = { "Prête à envoyer", "|cff66ccff" },
+  envoyee  = { "Envoyée par courrier", "|cff66ccff" },   -- 0.20 : le demandeur doit encore la récupérer
   livree   = { "Livrée", "|cff33ff33" },
   refusee  = { "Refusée", "|cffff5555" },
   annulee  = { "Annulée", "|cff999999" },
@@ -161,7 +162,7 @@ end
 local function allowed(r, sender)
   if not sender then return true end
   if BF.IsOfficerName(sender) or BF.IsBridge(sender) or BF.SameName(sender, r.by) then return true end
-  if BF.SameName(sender, r.who) then return r.status == "attente" or r.status == "annulee" end
+  if BF.SameName(sender, r.who) then return r.status == "attente" or r.status == "annulee" or r.status == "livree" end
   return false
 end
 
@@ -392,7 +393,9 @@ function Req.Withdraw(only)
       BF.Print("|cff33ff33Va à la boîte aux lettres : le courrier sera pré-rempli, tu n'auras plus qu'à cliquer sur Envoyer !|r")
     end
     changed()
-    Req.onIdle = Req.AskWithdraw     -- puis on propose la demande suivante
+    Req.onIdle = function()          -- retrait fini : statuts recalés sur les sacs, puis demande suivante
+      Req.SyncWithBags(); Req.AskWithdraw()
+    end
   end)
 end
 
@@ -420,7 +423,8 @@ end
 -- Pas pendant un courrier ou un échange : les objets quittent les sacs juste avant que la demande passe « Livrée ».
 -- Les sacs servent d'abord aux demandes déjà prêtes, puis aux autres, dans l'ordre de la liste.
 function Req.SyncWithBags()
-  if running or Req.handing or not BF.IsOfficer() then return end
+  local handing = (MailFrame and MailFrame:IsShown()) or (TradeFrame and TradeFrame:IsShown())
+  if running or handing or not BF.IsOfficer() then return end
   local me = BF.MyName()
   local inBags = {}
   local function covers(r)
@@ -539,12 +543,9 @@ end)
 -- ouvert et que le retrait a été confirmé
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
-for _, e in ipairs({ "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED" }) do retry:RegisterEvent(e) end
-retry:SetScript("OnEvent", function(_, e)
-  -- boîte aux lettres ou échange ouverts : on ne touche pas aux statuts (voir Req.SyncWithBags)
-  if e == "MAIL_SHOW" or e == "TRADE_SHOW" then Req.handing = true; return end
-  if e == "MAIL_CLOSED" or e == "TRADE_CLOSED" then Req.handing = false end
-  Req.SyncWithBags()
+retry:RegisterEvent("MAIL_CLOSED"); retry:RegisterEvent("TRADE_CLOSED")
+retry:SetScript("OnEvent", function()
+  Req.SyncWithBags()      -- ne fait rien tant que la boîte aux lettres ou un échange sont ouverts
   if Req.withdrawWarning and next(Req.confirmedIds) and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw(Req.confirmedIds) end
 end)
 
@@ -639,12 +640,32 @@ mf:SetScript("OnEvent", function(_, e)
     if prepared then
       local r = prepared
       prepared = nil
-      Req.Delivered(r, "par courrier")
+      update(r, "envoyee", { by = r.by or BF.MyName() })
+      BF.Print(("Demande de %s envoyée par courrier : elle passera « Livrée » quand %s aura récupéré les objets.")
+        :format(short(r.who), short(r.who)))
     end
   elseif e == "MAIL_CLOSED" then
     prepared = nil
   end
 end)
+
+-- Demandeur : récupérer à la boîte aux lettres le courrier d'un officier pour une demande « envoyée » = livrée
+local function pickedUp(index)
+  if not BF.active or not GetInboxHeaderInfo then return end
+  local _, _, sender, subject = GetInboxHeaderInfo(index)
+  if not sender or not (subject or ""):find("Browz Forever", 1, true) then return end
+  local me = BF.MyName()
+  local r = Req.List(function(x) return x.status == "envoyee" and x.who == me and short(x.by) == short(sender) end)
+  r = r[#r]          -- la plus ancienne d'abord
+  if r then
+    update(r, "livree")
+    BF.Print(("Ta demande (%s) est livrée : objets récupérés."):format(Req.Label(r)))
+  end
+end
+if hooksecurefunc then
+  if _G.TakeInboxItem then hooksecurefunc("TakeInboxItem", function(i) pickedUp(i) end) end
+  if _G.AutoLootMailItem then hooksecurefunc("AutoLootMailItem", function(i) pickedUp(i) end) end
+end
 
 -- Échange ---------------------------------------------------------------------------------------
 local trading, tradeDone
@@ -935,7 +956,7 @@ end
 function Req.ShowDetail(r)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
-    detail:SetSize(360, 420); detail:SetFrameStrata("DIALOG")
+    detail:SetSize(360, 440); detail:SetFrameStrata("DIALOG")
     BF.Win.Movable(detail, "requestDetail", function(fr) BF.Win.Center(fr, 0, 40) end)
     detail.title = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); detail.title:SetPoint("TOP", 0, -5)
     detail.head = label(detail); detail.head:SetPoint("TOPLEFT", 16, -32); detail.head:SetPoint("RIGHT", -16, 0)
@@ -944,15 +965,15 @@ function Req.ShowDetail(r)
     for i = 1, 8 do
       local row = CreateFrame("Frame", nil, detail)
       row:SetSize(328, 28); row:SetPoint("TOPLEFT", 16, -96 - (i - 1) * 30); row:EnableMouse(true)
-      row.icon = row:CreateTexture(nil, "ARTWORK"); row.icon:SetSize(26, 26); row.icon:SetPoint("LEFT")
-      row.count = row:CreateFontString(nil, "OVERLAY", "NumberFontNormal"); row.count:SetPoint("BOTTOMRIGHT", row.icon, 2, -2)
-      row.text = label(row); row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0); row.text:SetPoint("RIGHT")
-      row:SetScript("OnEnter", function(self) if self.id then GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetItemByID(self.id); GameTooltip:Show() end end)
-      row:SetScript("OnLeave", GameTooltip_Hide)
+      -- icône : infobulle au survol, Maj+clic = lien dans le chat
+      row.icon = BF.Craft.ItemButton(row, 26); row.icon:SetPoint("LEFT")
+      row.text = label(row); row.text:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 0); row.text:SetPoint("RIGHT")
+      row.text:SetWordWrap(false)
+      row.sub = label(row, "GameFontDisableSmall"); row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 0)
       detail.rows[i] = row
     end
-    detail.why = label(detail); detail.why:SetPoint("TOPLEFT", 16, -342); detail.why:SetPoint("RIGHT", -16, 0)
+    detail.more = label(detail, "GameFontDisableSmall"); detail.more:SetPoint("TOPLEFT", 16, -96 - 8 * 30)
+    detail.why = label(detail); detail.why:SetPoint("TOPLEFT", 16, -352); detail.why:SetPoint("RIGHT", -16, 0)
     detail.why:SetWordWrap(true)
     detail.b1 = button(detail, "Accepter", 100, function() if detail.r then Req.Accept(detail.r) end end)
     detail.b2 = button(detail, "Refuser", 100, function() if detail.r then Req.Refuse(detail.r) end end)
@@ -969,12 +990,15 @@ function Req.ShowDetail(r)
   local ids = {}
   for id in pairs(r.items) do ids[#ids + 1] = id end
   table.sort(ids, function(a, b) return itemName(a) < itemName(b) end)
+  detail.more:SetText(#ids > #detail.rows and ("… et %d autre(s) objet(s)"):format(#ids - #detail.rows) or "")
   for i, row in ipairs(detail.rows) do
     local id = ids[i]
     row.id = id
     if id then
-      row.icon:SetTexture(C_Item.GetItemIconByID(id)); row.count:SetText(r.items[id] > 1 and r.items[id] or "")
-      row.text:SetText(itemLabel(id, r.items[id])); row:Show()
+      row.icon:SetItem(id, r.items[id])
+      row.text:SetText(itemLabel(id, r.items[id]))
+      row.sub:SetText(("en BDG : %d · dans mes sacs : %d"):format(bankTotals()[id] or 0, bagCount(id)))
+      row:Show()
     else row:Hide() end
   end
   detail.why:SetText("|cffffd100Explication :|r " .. (r.why or "—"))
