@@ -172,6 +172,7 @@ function BF.Win.Raise(frame)
   frame:SetFrameStrata("DIALOG")
   active = frame
 end
+function BF.Win.Active() return active end
 function BF.Win.Stack(frame)
   if frame.bfStacked then return end
   frame.bfStacked = true

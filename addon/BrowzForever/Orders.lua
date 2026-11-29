@@ -355,6 +355,7 @@ nw.title:SetText("Demande de craft")
 nw.icon = Craft.ItemButton(nw, 44); nw.icon:SetPoint("TOPLEFT", 16, -34)
 nw.name = nw:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 nw.name:SetPoint("TOPLEFT", nw.icon, "TOPRIGHT", 10, -2); nw.name:SetPoint("RIGHT", -14, 0); nw.name:SetJustifyH("LEFT")
+nw.name:SetWordWrap(false)   -- une seule ligne : un nom long ne pousse plus le texte sur la pièce à enchanter
 nw.sub = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 nw.sub:SetPoint("TOPLEFT", nw.name, "BOTTOMLEFT", 0, -4); nw.sub:SetPoint("RIGHT", -14, 0); nw.sub:SetJustifyH("LEFT")
 nw.hint = nw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

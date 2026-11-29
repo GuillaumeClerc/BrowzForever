@@ -953,7 +953,13 @@ local function statusLine(r)
   local st = STATUS[r.status] or { r.status, "" }
   return st[2] .. st[1] .. "|r" .. ((r.by and r.status ~= "attente" and r.status ~= "annulee") and (" par " .. short(r.by)) or "")
 end
+local showDetail
+-- un clic sur une demande ouvre son détail ; une erreur éventuelle est affichée dans le chat (pas d'échec silencieux)
 function Req.ShowDetail(r)
+  local ok, err = pcall(showDetail, r)
+  if not ok then BF.Print("|cffff5555Détail de la demande impossible :|r " .. tostring(err)) end
+end
+function showDetail(r)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
     detail:SetSize(360, 440); detail:SetFrameStrata("DIALOG")

@@ -259,6 +259,24 @@ BF.commands["fenetres"] = function()
   BF.Print("Positions des fenêtres remises par défaut (au milieu de l'écran de jeu, ou à côté de la fenêtre principale).")
 end
 BF.commands["fenêtres"] = BF.commands["fenetres"]
+-- Diagnostic des fenêtres (plan, niveau, souris) : à copier pour Claude quand une fenêtre ne répond plus
+BF.commands["diag"] = function()
+  local function info(f)
+    return ("%s niv %d%s%s"):format(f:GetFrameStrata(), f:GetFrameLevel(), f:IsMouseEnabled() and " souris" or "",
+      f:IsShown() and "" or " caché")
+  end
+  for _, name in ipairs({ "BrowzForeverBankFrame", "BrowzForeverOrderNew", "BrowzForeverRequestCart", "BrowzForeverRequestDetail" }) do
+    local f = _G[name]
+    if f and f:IsShown() then
+      BF.Print(("|cffffd100%s|r : %s, actif : %s"):format(name, info(f), tostring(BF.Win.Active and BF.Win.Active() == f)))
+      for i, c in ipairs({ f:GetChildren() }) do
+        local label = c.GetText and c:GetText() or c:GetName() or c:GetObjectType()
+        BF.Print(("   %d. %s : %s"):format(i, tostring(label):sub(1, 20), info(c)))
+        if i >= 25 then break end
+      end
+    end
+  end
+end
 BF.commands["client"] = BF.ShowLink
 
 -- Macro « Browz BDG » (icône de la banque mobile) : créée une seule fois dans les macros générales du compte.
