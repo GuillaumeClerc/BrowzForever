@@ -26,3 +26,8 @@ dist/
 *.sig
 !client/adresse_bot.json.sig
 client/version_info.txt
+
+# consignes locales pour Claude (jamais publiées)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
