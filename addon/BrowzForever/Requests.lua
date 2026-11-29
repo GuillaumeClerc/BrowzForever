@@ -533,7 +533,7 @@ function Req.AskWithdraw()
       #left > 1 and ("\n\n|cff999999Encore %d autre(s) demande(s) après celle-ci.|r"):format(#left - 1) or ""))
   fr:SetHeight(math.min(520, 90 + fr.text:GetStringHeight()))
   if not fr:IsShown() then BF.Win.Place(fr) end
-  fr:Show()
+  fr:Show(); BF.Win.Raise(fr)
 end
 
 BF.Bank.OnLoaded(function()
@@ -770,7 +770,7 @@ if BF.BankPanel and BF.MainFrame.modeBtn then
   b:SetPoint("RIGHT", BF.MainFrame.modeBtn, "LEFT", -6, 0)
 end
 local syncInfo = label(panel, "GameFontDisableSmall")
-syncInfo:SetPoint("TOPRIGHT", syncBtn, "BOTTOMRIGHT", 0, -2)
+syncInfo:SetPoint("BOTTOMLEFT", 22, 30)     -- en bas, au-dessus de l'aide (ne chevauche plus la liste)
 
 local howTo = label(panel, "GameFontDisableSmall")
 howTo:SetPoint("BOTTOMLEFT", 22, 14)
@@ -854,13 +854,14 @@ local more = label(cw, "GameFontDisableSmall"); more:SetPoint("TOPLEFT", 16, -52
 local titleLabel = label(cw, "GameFontNormal"); titleLabel:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28 - 16)
 titleLabel:SetText("Titre")
 local titleHint = label(cw, "GameFontDisableSmall"); titleHint:SetPoint("LEFT", titleLabel, "RIGHT", 8, 0)
-titleHint:SetText("(facultatif : par défaut les objets, écris plus court si tu veux)")
+titleHint:SetText("(facultatif : par défaut les objets)")
 local titleBox = CreateFrame("EditBox", nil, cw, "InputBoxTemplate")
-titleBox:SetSize(342, 20); titleBox:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 6, -4); titleBox:SetAutoFocus(false)
+titleBox:SetSize(266, 20); titleBox:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 6, -4); titleBox:SetAutoFocus(false)
 titleBox:SetMaxLetters(60)
 titleBox:SetScript("OnEscapePressed", titleBox.ClearFocus)
 titleBox:SetScript("OnEnterPressed", titleBox.ClearFocus)
 local autoTitle = ""    -- titre mis automatiquement (liste des objets) : pas envoyé comme titre perso
+local titleCleared = false   -- titre vidé exprès : on ne le remplit plus automatiquement
 local function plainItems()
   local items = {}
   for id, n in pairs(cart) do if n > 0 then items[id] = n end end
@@ -868,7 +869,7 @@ local function plainItems()
 end
 local function refreshAutoTitle()
   local cur = titleBox:GetText() or ""
-  if cur == "" or cur == autoTitle then
+  if not titleCleared and (cur == "" or cur == autoTitle) then
     autoTitle = plainItems()
     titleBox:SetText(autoTitle); titleBox:SetCursorPosition(0)
   end
@@ -890,19 +891,21 @@ why:SetScript("OnEscapePressed", why.ClearFocus)
 why.count = whyBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); why.count:SetPoint("BOTTOMRIGHT", -6, 4)
 why:SetScript("OnTextChanged", function(self) self.count:SetText(#(self:GetText() or "") .. "/150") end)
 whyBox:EnableMouse(true); whyBox:SetScript("OnMouseDown", function() why:SetFocus() end)
--- bouton « Effacer » : vide l'explication (et remet le titre automatique)
-local clear = button(cw, "Effacer", 70, function()
-  why:SetText(""); why:ClearFocus()
-  titleBox:SetText(""); refreshAutoTitle()
+-- boutons « Effacer » : le titre (pour écrire le sien à la place de la longue liste d'objets), l'explication
+local clearTitle = button(cw, "Effacer", 70, function()
+  titleCleared = true; titleBox:SetText(""); titleBox:SetFocus()
 end)
+clearTitle:SetPoint("LEFT", titleBox, "RIGHT", 6, 0)
+local clear = button(cw, "Effacer", 70, function() why:SetText(""); why:SetFocus() end)
 clear:SetPoint("TOPLEFT", whyBox, "BOTTOMLEFT", 2, -4)
 clear:SetScript("OnEnter", function(self)
-  GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("Effacer le titre et l'explication"); GameTooltip:Show()
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("Effacer l'explication"); GameTooltip:Show()
 end)
 clear:SetScript("OnLeave", GameTooltip_Hide)
 
 local function resetForm()
   wipe(cart); wipe(cartOrder); why:SetText(""); why:ClearFocus(); titleBox:SetText(""); titleBox:ClearFocus(); autoTitle = ""
+  titleCleared = false; Req.cartOff = 0
 end
 local send = button(cw, "Envoyer la demande", 150, function()
   local items, any = {}, false
@@ -928,14 +931,16 @@ function Req.CartAdd(id, n)
   cart[id] = math.min(stock, before + (n or 1))
   if cart[id] == before then BF.Print(("Il n'y a que %d × %s dans la banque."):format(stock, itemName(id))) end
   if not cw:IsShown() then BF.Win.Place(cw); cw:Show() end
+  BF.Win.Raise(cw)
   cartChanged()
 end
 
 function Req.RefreshCart()
   if not cw:IsShown() then return end
   local tot = bankTotals()
+  Req.cartOff = math.max(0, math.min(Req.cartOff or 0, #cartOrder - CART_ROWS))
   for i, row in ipairs(cartRows) do
-    local id = cartOrder[i]
+    local id = cartOrder[i + Req.cartOff]
     row.id = id
     if id then
       local stock = tot[id] or 0
@@ -948,10 +953,14 @@ function Req.RefreshCart()
       row:Show()
     else row:Hide() end
   end
-  more:SetText(#cartOrder > CART_ROWS and ("+ %d autre(s) objet(s)"):format(#cartOrder - CART_ROWS) or "")
+  more:SetText(#cartOrder > CART_ROWS and ("Objets %d à %d sur %d — molette pour faire défiler")
+    :format(Req.cartOff + 1, math.min(#cartOrder, Req.cartOff + CART_ROWS), #cartOrder) or "")
   refreshAutoTitle()
 end
 cw:SetScript("OnShow", Req.RefreshCart)
+-- molette sur la fenêtre : faire défiler les objets (pour changer la quantité d'un objet précis ou le retirer)
+cw:EnableMouseWheel(true)
+cw:SetScript("OnMouseWheel", function(_, d) Req.cartOff = (Req.cartOff or 0) - d; Req.RefreshCart() end)
 
 -- Met un lien dans la zone de saisie du chat, en l'ouvrant si besoin (les fonctions ont changé de nom
 -- selon les versions du jeu : on essaie les unes après les autres)
@@ -1071,7 +1080,7 @@ function showDetail(r)
   end
   detail.cancel:SetShown(Req.CanCancel(r) and not canDecide)
   if not detail:IsShown() then BF.Win.Place(detail) end
-  detail:Show()
+  detail:Show(); BF.Win.Raise(detail)   -- déjà ouverte derrière une autre fenêtre : elle repasse devant
 end
 
 local function makeList(parent, n, withButtons)

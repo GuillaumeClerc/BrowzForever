@@ -162,22 +162,49 @@ function BF.Win.Place(frame)
   elseif frame.bfWinPlace then frame.bfWinPlace(frame)
   else BF.Win.Center(frame) end
 end
--- Superposition. Sur ce client, changer le niveau d'une fenêtre (Raise, SetFrameLevel) ne déplace PAS ses boutons et
--- champs : ils passent derrière son fond et ne répondent plus. On change donc seulement le PLAN (strata), qui, lui,
--- suit tout le contenu : la fenêtre active est au plan « DIALOG », toutes les autres au plan « HIGH ».
+-- Superposition. La fenêtre active est au plan « DIALOG », les autres au plan « HIGH ». Sur ce client, chaque
+-- changement de plan fait monter les niveaux de la fenêtre et de son contenu jusqu'au maximum (10000) : tout se
+-- retrouve au même niveau, le fond passe devant les boutons et plus rien ne répond (diagnostic /browz diag).
+-- Donc après chaque changement, on redonne à la fenêtre et à TOUT son contenu des niveaux fixes et petits :
+-- fond du modèle (Inset, NineSlice) juste au-dessus de la fenêtre, le reste 2 niveaux au-dessus de son parent.
 local windows, active = {}, nil
-function BF.Win.Raise(frame)
-  if active == frame then return end
-  if active then active:SetFrameStrata("HIGH") end
-  frame:SetFrameStrata("DIALOG")
-  active = frame
+local function normalize(frame, lvl)
+  frame:SetFrameLevel(lvl)
+  local deepest = lvl
+  for _, child in ipairs({ frame:GetChildren() }) do
+    if child:GetFrameStrata() == frame:GetFrameStrata() then     -- un menu à part (plan plus haut) garde le sien
+      local under = child == frame.Inset or child == frame.NineSlice or child == frame.Bg
+      deepest = math.max(deepest, normalize(child, lvl + (under and 1 or 3)))
+    end
+  end
+  return deepest
+end
+-- les fenêtres inactives (plan HIGH) reçoivent chacune une tranche de niveaux, la dernière active au-dessus
+local order = {}
+local function relayout()
+  local base = 10
+  for _, w in ipairs(order) do
+    if w ~= active then base = normalize(w, base) + 5 end
+  end
+  if active then normalize(active, 10) end
 end
 function BF.Win.Active() return active end
+function BF.Win.Raise(frame)
+  if active ~= frame then
+    if active then active:SetFrameStrata("HIGH") end
+    frame:SetFrameStrata("DIALOG")
+    active = frame
+  end
+  for i, w in ipairs(order) do if w == frame then table.remove(order, i); break end end
+  order[#order + 1] = frame
+  relayout()
+end
 function BF.Win.Stack(frame)
   if frame.bfStacked then return end
   frame.bfStacked = true
   frame:SetFrameStrata("HIGH")
   windows[#windows + 1] = frame
+  order[#order + 1] = frame
   frame:HookScript("OnShow", BF.Win.Raise)
   frame:HookScript("OnHide", function(self) if active == self then active = nil end end)
 end
