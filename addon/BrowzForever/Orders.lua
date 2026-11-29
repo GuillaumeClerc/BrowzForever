@@ -468,7 +468,7 @@ nw.who:SetJustifyH("LEFT"); nw.who:SetWordWrap(true)
 local tLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 tLabel:SetPoint("BOTTOMLEFT", 18, 150); tLabel:SetText("Titre")
 local tHint = nw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); tHint:SetPoint("LEFT", tLabel, "RIGHT", 8, 0)
-tHint:SetText("(facultatif, remplace le nom de la recette dans les listes)")
+tHint:SetText("(facultatif : par défaut la recette, écris plus court si tu veux)")
 nw.titleBox = CreateFrame("EditBox", nil, nw, "InputBoxTemplate")
 nw.titleBox:SetSize(NW_W - 44, 20); nw.titleBox:SetPoint("BOTTOMLEFT", 24, 124)
 nw.titleBox:SetAutoFocus(false); nw.titleBox:SetMaxLetters(60)
@@ -494,6 +494,13 @@ box:EnableMouse(true); box:SetScript("OnMouseDown", function() nw.why:SetFocus()
 
 local send = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); send:SetSize(130, 24)
 send:SetPoint("BOTTOMRIGHT", -14, 12); send:SetText("Publier la demande")
+-- « Effacer » : vide l'explication et remet le titre automatique
+local clearBtn = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); clearBtn:SetSize(70, 24)
+clearBtn:SetPoint("BOTTOMLEFT", 14, 12); clearBtn:SetText("Effacer")
+clearBtn:SetScript("OnClick", function()
+  nw.why:SetText(""); nw.why:ClearFocus()
+  nw.titleBox:SetText(nw.autoTitle or ""); nw.titleBox:SetCursorPosition(0)
+end)
 local cancel = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); cancel:SetSize(90, 24)
 cancel:SetPoint("RIGHT", send, "LEFT", -8, 0); cancel:SetText(CANCEL or "Annuler")
 cancel:SetScript("OnClick", function() nw:Hide() end)
@@ -551,7 +558,10 @@ send:SetScript("OnClick", function()
     BF.Print("Choisis la pièce à enchanter (portée ou dans tes sacs)."); return
   end
   Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why, nw.prof == 333 and nw.piece or nil,
-    strtrim(((nw.titleBox:GetText() or ""):gsub("[%^;,~|#@]", " "))))
+    (function()
+      local t = strtrim(((nw.titleBox:GetText() or ""):gsub("[%^;,~|#@]", " ")))
+      return t ~= nw.autoTitle and t or ""
+    end)())
   nw:Hide()
   if Ord.ShowOrders then Ord.ShowOrders() end
 end)
@@ -563,7 +573,9 @@ function Ord.OpenNew(prof, recipe)
   local L = Craft.Lib()
   nw.sub:SetText(("%s · niveau %s · %s"):format(Craft.PROF_NAMES[prof] or prof, (L and L:GetRequiredSkill(prof, recipe)) or "?",
     Craft.CategoryOf(prof, recipe)))
-  nw.qty:SetText("1"); nw.why:SetText(""); nw.titleBox:SetText("")
+  nw.qty:SetText("1"); nw.why:SetText("")
+  nw.autoTitle = Craft.RecipeName(prof, recipe) or ""      -- titre automatique = pas de titre perso
+  nw.titleBox:SetText(nw.autoTitle); nw.titleBox:SetCursorPosition(0)
   -- enchantement : une pièce, pas de quantité
   local single = prof == 333
   for _, w in ipairs({ qLabel, minus, plus, nw.qty }) do w:SetShown(not single) end

@@ -778,7 +778,7 @@ local CART_ROWS = 8
 -- enfant de UIParent (pas de la fenêtre principale) : sinon elle suit son plan et ne peut plus passer devant/derrière
 local cw = CreateFrame("Frame", "BrowzForeverRequestCart", UIParent, "BasicFrameTemplateWithInset")
 BF.MainFrame:HookScript("OnHide", function() cw:Hide() end)
-cw:SetSize(380, 446)
+cw:SetSize(380, 490)
 cw:SetFrameStrata("DIALOG")
 BF.Win.Movable(cw, "requestCart", BF.Win.NextToMain); BF.Win.Side(cw)
 cw:Hide()
@@ -838,32 +838,74 @@ for i = 1, CART_ROWS do
   cartRows[i] = r
 end
 local more = label(cw, "GameFontDisableSmall"); more:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28)
-local whyLabel = label(cw, "GameFontNormal"); whyLabel:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28 - 16)
-whyLabel:SetText("Explication (ex. « pour monter mon métier »)")
-local why = CreateFrame("EditBox", nil, cw, "InputBoxTemplate")
-why:SetSize(342, 20); why:SetPoint("TOPLEFT", whyLabel, "BOTTOMLEFT", 6, -4); why:SetAutoFocus(false)
-why:SetMaxLetters(150)
-why:SetScript("OnEscapePressed", why.ClearFocus)
-why:SetScript("OnEnterPressed", why.ClearFocus)
-local titleLabel = label(cw, "GameFontNormal"); titleLabel:SetPoint("TOPLEFT", why, "BOTTOMLEFT", -6, -10)
-titleLabel:SetText("Titre (facultatif, ex. « Matériaux pour mon arc »)")
+-- Titre en haut (prérempli avec les objets, à raccourcir si on veut), explication en bas dans une grande zone
+local titleLabel = label(cw, "GameFontNormal"); titleLabel:SetPoint("TOPLEFT", 16, -52 - CART_ROWS * 28 - 16)
+titleLabel:SetText("Titre")
+local titleHint = label(cw, "GameFontDisableSmall"); titleHint:SetPoint("LEFT", titleLabel, "RIGHT", 8, 0)
+titleHint:SetText("(facultatif : par défaut les objets, écris plus court si tu veux)")
 local titleBox = CreateFrame("EditBox", nil, cw, "InputBoxTemplate")
 titleBox:SetSize(342, 20); titleBox:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 6, -4); titleBox:SetAutoFocus(false)
 titleBox:SetMaxLetters(60)
 titleBox:SetScript("OnEscapePressed", titleBox.ClearFocus)
 titleBox:SetScript("OnEnterPressed", titleBox.ClearFocus)
+local autoTitle = ""    -- titre mis automatiquement (liste des objets) : pas envoyé comme titre perso
+local function plainItems()
+  local items = {}
+  for id, n in pairs(cart) do if n > 0 then items[id] = n end end
+  return (Req.ItemsText(items):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):sub(1, 60))
+end
+local function refreshAutoTitle()
+  local cur = titleBox:GetText() or ""
+  if cur == "" or cur == autoTitle then
+    autoTitle = plainItems()
+    titleBox:SetText(autoTitle); titleBox:SetCursorPosition(0)
+  end
+end
+
+local whyLabel = label(cw, "GameFontNormal"); whyLabel:SetPoint("TOPLEFT", titleBox, "BOTTOMLEFT", -6, -12)
+whyLabel:SetText("Explication")
+local whyHint = label(cw, "GameFontDisableSmall"); whyHint:SetPoint("LEFT", whyLabel, "RIGHT", 8, 0)
+whyHint:SetText("(ex. « pour monter mon métier »)")
+local whyBox = CreateFrame("Frame", nil, cw, "BackdropTemplate")
+whyBox:SetPoint("TOPLEFT", whyLabel, "BOTTOMLEFT", -2, -4); whyBox:SetPoint("RIGHT", -14, 0); whyBox:SetHeight(64)
+whyBox:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                     tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+whyBox:SetBackdropColor(0, 0, 0, 0.6); whyBox:SetBackdropBorderColor(0.6, 0.6, 0.6)
+local why = CreateFrame("EditBox", nil, whyBox)
+why:SetMultiLine(true); why:SetAutoFocus(false); why:SetMaxLetters(150); why:SetFontObject(ChatFontNormal)
+why:SetPoint("TOPLEFT", 8, -6); why:SetPoint("BOTTOMRIGHT", -8, 6); why:SetWidth(330)
+why:SetScript("OnEscapePressed", why.ClearFocus)
+why.count = whyBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); why.count:SetPoint("BOTTOMRIGHT", -6, 4)
+why:SetScript("OnTextChanged", function(self) self.count:SetText(#(self:GetText() or "") .. "/150") end)
+whyBox:EnableMouse(true); whyBox:SetScript("OnMouseDown", function() why:SetFocus() end)
+-- bouton « Effacer » : vide l'explication (et remet le titre automatique)
+local clear = button(cw, "Effacer", 70, function()
+  why:SetText(""); why:ClearFocus()
+  titleBox:SetText(""); refreshAutoTitle()
+end)
+clear:SetPoint("TOPLEFT", whyBox, "BOTTOMLEFT", 2, -4)
+clear:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText("Effacer le titre et l'explication"); GameTooltip:Show()
+end)
+clear:SetScript("OnLeave", GameTooltip_Hide)
+
+local function resetForm()
+  wipe(cart); wipe(cartOrder); why:SetText(""); why:ClearFocus(); titleBox:SetText(""); titleBox:ClearFocus(); autoTitle = ""
+end
 local send = button(cw, "Envoyer la demande", 150, function()
   local items, any = {}, false
   for id, n in pairs(cart) do if n > 0 then items[id] = n; any = true end end
   if not any then BF.Print("Ajoute d'abord des objets (clic gauche sur un objet de la banque)."); return end
-  local text = strtrim(why:GetText() or "")
-  if text == "" then BF.Print("Écris une petite explication pour les officiers."); return end
-  Req.Create(items, text, strtrim(titleBox:GetText() or ""))
-  wipe(cart); wipe(cartOrder); why:SetText(""); why:ClearFocus(); titleBox:SetText(""); titleBox:ClearFocus()
+  local text = strtrim(((why:GetText() or ""):gsub("[\r\n]+", " ")))
+  if text == "" then BF.Print("Écris une petite explication pour les officiers."); why:SetFocus(); return end
+  local title = strtrim(titleBox:GetText() or "")
+  if title == autoTitle then title = "" end         -- titre automatique = pas de titre perso (la liste suit les objets)
+  Req.Create(items, text, title)
+  resetForm()
   cw:Hide()
 end)
 send:SetPoint("BOTTOMRIGHT", -12, 12)
-local cancel = button(cw, "Annuler", 90, function() wipe(cart); wipe(cartOrder); why:SetText(""); titleBox:SetText(""); cw:Hide() end)
+local cancel = button(cw, "Annuler", 90, function() resetForm(); cw:Hide() end)
 cancel:SetPoint("RIGHT", send, "LEFT", -6, 0)
 
 function Req.CartAdd(id, n)
@@ -895,6 +937,7 @@ function Req.RefreshCart()
     else row:Hide() end
   end
   more:SetText(#cartOrder > CART_ROWS and ("+ %d autre(s) objet(s)"):format(#cartOrder - CART_ROWS) or "")
+  refreshAutoTitle()
 end
 cw:SetScript("OnShow", Req.RefreshCart)
 
