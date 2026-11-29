@@ -3,7 +3,7 @@
 ## Notes: Outils de la guilde Browz Forever : banque de guilde partagée (/browz bdg).
 ## Author: Bellock (Guillaume Clerc)
 ## X-Copyright: (c) 2026 Guillaume Clerc (Bellock). Tous droits réservés.
-## Version: 0.19.0
+## Version: 0.20.0
 ## IconTexture: Interface\Icons\Achievement_GuildPerk_MobileBanking
 ## SavedVariables: BrowzForeverDB
 ## OptionalDeps: BrowzForever_Inbox
@@ -18,6 +18,7 @@ Sort.lua
 RecipeData.lua
 Crafts.lua
 Orders.lua
+Suivi.lua
 Talents.lua
 Profile.lua
 Relay.lua

@@ -221,12 +221,12 @@ BF.commands["craft"] = function() BF.OpenMain("craft") end
 BF.commands["liaison"] = function() BF.OpenMain("liaison") end
 BF.commands["aide"] = function()
   BF.Print("|cffffd100/browz|r : ouvrir/fermer la fenêtre · |cffffd100/browz bdg|r · |cffffd100/browz liaison|r · " ..
-    "|cffffd100/browz lien|r (lien de l'addon) · |cffffd100/browz client|r (lien du client pont) · |cffffd100/browz commandes|r · |cffffd100/browz recettes|r · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
+    "|cffffd100/browz lien|r (lien de l'addon) · |cffffd100/browz client|r (lien du client pont) · |cffffd100/browz commandes|r · |cffffd100/browz recettes|r · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz suivi|r (composants des commandes) · |cffffd100/browz fenetres|r (replacer les fenêtres) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
 end
 
 -- Liens à copier (Ctrl+C) : l'addon sur CurseForge (pour les nouveaux membres) et le client pont (GitHub) ----
 BF.ADDON_URL = "https://www.curseforge.com/wow/addons/browz-forever-addon"
-BF.DOWNLOAD_URL = "https://github.com/GuillaumeClerc/BrowzForever"
+BF.DOWNLOAD_URL = "https://github.com/GuillaumeClerc/BrowzForever/releases/latest"
 local function popupBox(self)
   return self.editBox or self.EditBox or (self.GetEditBox and self:GetEditBox())
 end
@@ -254,6 +254,11 @@ function BF.ShowLink()
   StaticPopup_Show("BROWZFOREVER_LIEN", "Browz Forever — lien du client (pont)\nPour les membres qui veulent faire tourner le pont (lien avec Discord).", nil, BF.DOWNLOAD_URL)
 end
 BF.commands["lien"] = BF.ShowAddonLink
+BF.commands["fenetres"] = function()
+  BF.Win.Reset()
+  BF.Print("Positions des fenêtres remises par défaut (au milieu de l'écran de jeu, ou à côté de la fenêtre principale).")
+end
+BF.commands["fenêtres"] = BF.commands["fenetres"]
 BF.commands["client"] = BF.ShowLink
 
 -- Macro « Browz BDG » (icône de la banque mobile) : créée une seule fois dans les macros générales du compte.

@@ -60,10 +60,46 @@ local SLOT_WORDS = { { "bracelet", 9 }, { "brassard", 9 }, { "poignet", 9 }, { "
   { "gant", 10 }, { "main", 10 }, { "cape", 15 }, { "dos", 15 }, { "plastron", 5 }, { "torse", 5 }, { "bouclier", 17 },
   { "arme", 16 }, { "jambe", 7 }, { "tête", 1 }, { "epaule", 3 }, { "épaule", 3 } }
 function Ord.IsEnchant(o) return o.prof == 333 end
+local function twoHanded(recipe)
+  local n = (Craft.RecipeName(333, recipe) or ""):lower()
+  return n:find("2m", 1, true) or n:find("deux mains", 1, true) or n:find("2 mains", 1, true)
+end
 function Ord.SlotFor(recipe)
+  if twoHanded(recipe) then return 16 end
   local n = (Craft.RecipeName(333, recipe) or ""):lower()
   for _, w in ipairs(SLOT_WORDS) do if n:find(w[1], 1, true) then return w[2] end end
   return 16
+end
+-- types d'objets (emplacement d'équipement) qu'un enchantement accepte
+local SLOT_LOCS = {
+  [1] = { INVTYPE_HEAD = true }, [3] = { INVTYPE_SHOULDER = true }, [5] = { INVTYPE_CHEST = true, INVTYPE_ROBE = true },
+  [6] = { INVTYPE_WAIST = true }, [7] = { INVTYPE_LEGS = true }, [8] = { INVTYPE_FEET = true },
+  [9] = { INVTYPE_WRIST = true }, [10] = { INVTYPE_HAND = true }, [15] = { INVTYPE_CLOAK = true },
+  [17] = { INVTYPE_SHIELD = true },
+  [16] = { INVTYPE_WEAPON = true, INVTYPE_2HWEAPON = true, INVTYPE_WEAPONMAINHAND = true, INVTYPE_WEAPONOFFHAND = true },
+}
+local function equipLoc(item) return item and select(4, C_Item.GetItemInfoInstant(item)) end
+-- pièces que je peux faire enchanter avec cette recette : l'équipement porté d'abord, puis les sacs
+-- (retour : liste de { slot = emplacement visé, item = id, equipped = bool })
+function Ord.PieceCandidates(recipe)
+  local slot = Ord.SlotFor(recipe)
+  local locs = twoHanded(recipe) and { INVTYPE_2HWEAPON = true } or SLOT_LOCS[slot] or {}
+  local out, seen = {}, {}
+  local inv = slot == 16 and { 16, 17 } or { slot }
+  for _, s in ipairs(inv) do
+    local item = GetInventoryItemID("player", s)
+    if item and locs[equipLoc(item) or ""] then out[#out + 1] = { slot = s, item = item, equipped = true } end
+  end
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    for i = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+      local item = C_Container.GetContainerItemID(bag, i)
+      if item and not seen[item] and locs[equipLoc(item) or ""] then
+        seen[item] = true
+        out[#out + 1] = { slot = slot == 16 and equipLoc(item) == "INVTYPE_WEAPONOFFHAND" and 17 or slot, item = item }
+      end
+    end
+  end
+  return out, slot
 end
 function Ord.PieceOf(o)
   local slot, item = (o.piece or ""):match("^(%d+):(%d*)")
@@ -303,9 +339,8 @@ end
 -- artisans, et une vraie zone de texte pour l'explication.
 local NW_W = 340
 local nw = CreateFrame("Frame", "BrowzForeverOrderNew", UIParent, "BasicFrameTemplateWithInset")
-nw:SetSize(NW_W, 480); nw:SetPoint("CENTER"); nw:SetFrameStrata("DIALOG"); nw:Hide()
-nw:SetMovable(true); nw:EnableMouse(true); nw:RegisterForDrag("LeftButton"); nw:SetClampedToScreen(true)
-nw:SetScript("OnDragStart", nw.StartMoving); nw:SetScript("OnDragStop", nw.StopMovingOrSizing)
+nw:SetSize(NW_W, 480); nw:SetFrameStrata("DIALOG"); nw:Hide()
+BF.Win.Movable(nw, "orderNew", BF.Win.NextToMain); BF.Win.Side(nw)
 tinsert(UISpecialFrames, "BrowzForeverOrderNew")
 nw.title = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); nw.title:SetPoint("TOP", 0, -5)
 nw.title:SetText("Demande de craft")
@@ -328,37 +363,73 @@ nw.qty:SetJustifyH("CENTER")
 local plus = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); plus:SetSize(22, 20)
 plus:SetPoint("LEFT", nw.qty, "RIGHT", 4, 0); plus:SetText("+")
 
--- enchantement : la pièce à enchanter (par défaut celle équipée à l'emplacement de l'enchantement)
+-- enchantement : la pièce à enchanter (par défaut celle équipée à l'emplacement de l'enchantement).
+-- Clic sur la pièce : une petite fenêtre montre les pièces possibles (portées et dans les sacs).
 local pLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); pLabel:SetPoint("TOPLEFT", 18, -94)
 pLabel:SetText("Pièce")
-local pPrev = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); pPrev:SetSize(22, 20)
-pPrev:SetPoint("LEFT", pLabel, "RIGHT", 14, 0); pPrev:SetText("<")
-nw.pIcon = Craft.ItemButton(nw, 24); nw.pIcon:SetPoint("LEFT", pPrev, "RIGHT", 6, 0)
+nw.pIcon = Craft.ItemButton(nw, 28); nw.pIcon:SetPoint("LEFT", pLabel, "RIGHT", 14, 0)
 nw.pText = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-nw.pText:SetPoint("LEFT", nw.pIcon, "RIGHT", 6, 0); nw.pText:SetWidth(170); nw.pText:SetJustifyH("LEFT"); nw.pText:SetWordWrap(false)
-local pNext = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); pNext:SetSize(22, 20)
-pNext:SetPoint("LEFT", nw.pText, "RIGHT", 4, 0); pNext:SetText(">")
+nw.pText:SetPoint("LEFT", nw.pIcon, "RIGHT", 6, 0); nw.pText:SetWidth(220); nw.pText:SetJustifyH("LEFT"); nw.pText:SetWordWrap(true)
+local SLOT_TOKENS = { [1] = "HEADSLOT", [3] = "SHOULDERSLOT", [5] = "CHESTSLOT", [6] = "WAISTSLOT", [7] = "LEGSSLOT",
+  [8] = "FEETSLOT", [9] = "WRISTSLOT", [10] = "HANDSSLOT", [15] = "BACKSLOT", [16] = "MAINHANDSLOT", [17] = "SECONDARYHANDSLOT" }
 local function showPiece()
-  local slot = nw.slot
-  local item = slot and GetInventoryItemID("player", slot)
-  nw.pIcon:SetItem(item)
-  if not item then nw.pIcon.icon:SetTexture(select(2, GetInventorySlotInfo(({ [1] = "HEADSLOT", [3] = "SHOULDERSLOT",
-    [5] = "CHESTSLOT", [6] = "WAISTSLOT", [7] = "LEGSSLOT", [8] = "FEETSLOT", [9] = "WRISTSLOT", [10] = "HANDSSLOT",
-    [15] = "BACKSLOT", [16] = "MAINHANDSLOT", [17] = "SECONDARYHANDSLOT" })[slot] or "MAINHANDSLOT"))) end
-  local name = item and C_Item.GetItemInfo(item)
-  nw.pText:SetText((Ord.SLOT_NAMES[slot] or "?") .. " : " .. (name or (item and "…" or "|cff999999rien d'équipé|r")))
-  nw.piece = slot and (slot .. ":" .. (item or "")) or nil
+  local p = nw.pick
+  local slot = (p and p.slot) or nw.slot
+  nw.pIcon:SetItem(p and p.item)
+  if not (p and p.item) then nw.pIcon.icon:SetTexture(select(2, GetInventorySlotInfo(SLOT_TOKENS[slot] or "MAINHANDSLOT"))) end
+  local name = p and p.item and C_Item.GetItemInfo(p.item)
+  if p and p.item then
+    nw.pText:SetText((name or "…") .. (p.equipped and " |cff999999(portée)|r" or " |cff999999(dans les sacs)|r")
+      .. "\n|cff4fa3ffClic : choisir une autre pièce|r")
+  else
+    nw.pText:SetText("|cffff9933Aucune pièce possible (" .. (Ord.SLOT_NAMES[slot] or "?") .. ") sur toi ni dans tes sacs.|r")
+  end
+  nw.piece = slot and (slot .. ":" .. ((p and p.item) or "")) or nil
 end
-local function cycle(dir)
-  local list = { 1, 3, 15, 5, 9, 10, 6, 7, 8, 16, 17 }
-  local i = 1
-  for k, v in ipairs(list) do if v == nw.slot then i = k end end
-  nw.slot = list[(i - 1 + dir) % #list + 1]
-  showPiece()
+
+local picker = CreateFrame("Frame", "BrowzForeverPiecePicker", nw, "BackdropTemplate")
+picker:SetFrameStrata("FULLSCREEN_DIALOG"); picker:Hide(); picker:EnableMouse(true)
+picker:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+                     tile = true, tileSize = 16, edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+picker:SetBackdropColor(0, 0, 0, 0.95)
+picker.title = picker:CreateFontString(nil, "OVERLAY", "GameFontNormal"); picker.title:SetPoint("TOPLEFT", 10, -8)
+picker.btns = {}
+local PICK_COLS, PICK_SIZE = 6, 36
+local function openPicker()
+  local list = Ord.PieceCandidates(nw.recipe)
+  picker.title:SetText(("Pièce à enchanter (%s)"):format(Ord.SLOT_NAMES[nw.slot] or "?"))
+  for i, b in ipairs(picker.btns) do b:Hide() end
+  for i, c in ipairs(list) do
+    local b = picker.btns[i]
+    if not b then
+      b = Craft.ItemButton(picker, PICK_SIZE)
+      b.tag = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); b.tag:SetPoint("TOP", b, "BOTTOM", 0, -1)
+      b:HookScript("OnClick", function(self)
+        if IsModifiedClick("CHATLINK") then return end
+        nw.pick = self.cand; showPiece(); picker:Hide()
+      end)
+      picker.btns[i] = b
+    end
+    local col, row = (i - 1) % PICK_COLS, math.floor((i - 1) / PICK_COLS)
+    b:ClearAllPoints(); b:SetPoint("TOPLEFT", 10 + col * (PICK_SIZE + 8), -28 - row * (PICK_SIZE + 16))
+    b:SetItem(c.item); b.cand = c
+    b.tag:SetText(c.equipped and "portée" or "")
+    b:Show()
+  end
+  local n = math.max(1, #list)
+  local cols, rows = math.min(n, PICK_COLS), math.ceil(n / PICK_COLS)
+  picker:SetSize(math.max(200, 20 + cols * (PICK_SIZE + 8)), 38 + rows * (PICK_SIZE + 16) + (#list == 0 and 20 or 0))
+  picker.empty = picker.empty or picker:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  picker.empty:SetPoint("TOPLEFT", 10, -30)
+  picker.empty:SetText(#list == 0 and "Rien sur toi ni dans tes sacs." or "")
+  picker:ClearAllPoints(); picker:SetPoint("TOPLEFT", nw.pIcon, "BOTTOMLEFT", -4, -4)
+  picker:Show()
 end
-pPrev:SetScript("OnClick", function() cycle(-1) end)
-pNext:SetScript("OnClick", function() cycle(1) end)
-local pieceWidgets = { pLabel, pPrev, nw.pIcon, nw.pText, pNext }
+nw.pIcon:HookScript("OnClick", function() if not IsModifiedClick("CHATLINK") then if picker:IsShown() then picker:Hide() else openPicker() end end end)
+nw:HookScript("OnHide", function() picker:Hide() end)
+local pieceBtn = CreateFrame("Button", nil, nw); pieceBtn:SetAllPoints(nw.pText)
+pieceBtn:SetScript("OnClick", function() if picker:IsShown() then picker:Hide() else openPicker() end end)
+local pieceWidgets = { pLabel, nw.pIcon, nw.pText, pieceBtn }
 
 local cLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal"); cLabel:SetPoint("TOPLEFT", 18, -124)
 cLabel:SetText("Composants")
@@ -415,7 +486,7 @@ end
 
 local function refreshNew()
   if not nw.prof then return end
-  if nw.prof == 333 and nw.slot then showPiece() end
+  if nw.prof == 333 and nw.slot then showPiece() end   -- (nom de l'objet chargé entre-temps)
   local q = math.max(1, tonumber(nw.qty:GetText()) or 1)
   local o = { prof = nw.prof, recipe = nw.recipe, qty = q }
   local list, all = Ord.Components(o)
@@ -456,6 +527,9 @@ nw.qty:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 send:SetScript("OnClick", function()
   local why = strtrim(((nw.why:GetText() or ""):gsub("[\r\n]+", " ")))
   if why == "" then BF.Print("Ajoute une petite explication à ta commande."); nw.why:SetFocus(); return end
+  if nw.prof == 333 and not (nw.pick and nw.pick.item) then
+    BF.Print("Choisis la pièce à enchanter (portée ou dans tes sacs)."); return
+  end
   Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why, nw.prof == 333 and nw.piece or nil)
   nw:Hide()
   if Ord.ShowOrders then Ord.ShowOrders() end
@@ -473,16 +547,14 @@ function Ord.OpenNew(prof, recipe)
   local single = prof == 333
   for _, w in ipairs({ qLabel, minus, plus, nw.qty }) do w:SetShown(not single) end
   for _, w in ipairs(pieceWidgets) do w:SetShown(single) end
-  nw.piece = nil
-  if single then nw.slot = Ord.SlotFor(recipe); showPiece() end
-  -- collée à droite de la fenêtre Browz Forever si elle est ouverte
-  nw:ClearAllPoints()
-  local main = BF.MainFrame
-  if main and main:IsShown() then
-    nw:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0); nw:SetHeight(480)
-  else
-    nw:SetPoint("CENTER"); nw:SetHeight(480)
+  nw.piece, nw.pick = nil, nil
+  if single then
+    nw.slot = Ord.SlotFor(recipe)
+    nw.pick = Ord.PieceCandidates(recipe)[1]     -- par défaut : la pièce portée
+    showPiece()
   end
+  -- collée à droite de la fenêtre Browz Forever (ou là où le joueur l'a déplacée)
+  BF.Win.Place(nw)
   refreshNew()
   nw:Show()
   nw.why:SetFocus()
@@ -639,9 +711,8 @@ Ord.ActionsFor = actionsFor
 
 -- Fenêtre d'une commande (clic dans la liste) : à droite de Browz Forever, icônes et infobulles ----------
 local ov = CreateFrame("Frame", "BrowzForeverOrderView", UIParent, "BasicFrameTemplateWithInset")
-ov:SetSize(340, 480); ov:SetPoint("CENTER"); ov:SetFrameStrata("DIALOG"); ov:Hide()
-ov:SetMovable(true); ov:EnableMouse(true); ov:RegisterForDrag("LeftButton"); ov:SetClampedToScreen(true)
-ov:SetScript("OnDragStart", ov.StartMoving); ov:SetScript("OnDragStop", ov.StopMovingOrSizing)
+ov:SetSize(340, 480); ov:SetFrameStrata("DIALOG"); ov:Hide()
+BF.Win.Movable(ov, "orderView", BF.Win.NextToMain); BF.Win.Side(ov)
 tinsert(UISpecialFrames, "BrowzForeverOrderView")
 ov.title = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); ov.title:SetPoint("TOP", 0, -5)
 ov.title:SetText("Commande de craft")
@@ -715,11 +786,8 @@ end
 
 function Ord.OpenView(o)
   if not o then return end
-  if _G.BrowzForeverOrderNew then _G.BrowzForeverOrderNew:Hide() end
   ov.id = o.id
-  ov:ClearAllPoints()
-  local main = BF.MainFrame
-  if main and main:IsShown() then ov:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0) else ov:SetPoint("CENTER") end
+  if not ov:IsShown() then BF.Win.Place(ov) end
   fillView()
   ov:Show()
 end
@@ -797,6 +865,9 @@ local function visible(o)
 end
 local histBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
 histBtn:SetSize(110, 20); histBtn:SetPoint("TOPRIGHT", -140, -30)
+local trackBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
+trackBtn:SetSize(130, 20); trackBtn:SetPoint("RIGHT", histBtn, "LEFT", -6, 0); trackBtn:SetText("Suivi composants")
+trackBtn:SetScript("OnClick", function() if BF.ToggleTracker then BF.ToggleTracker() end end)
 
 local function setButton(b, text, fn)
   if text then b:SetText(text); b:SetScript("OnClick", fn); b:Show() else b:Hide() end

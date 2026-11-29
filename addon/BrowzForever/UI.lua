@@ -144,9 +144,18 @@ for s = 1, 98 do
   b.border:SetAllPoints(); b.border:SetTexture("Interface\\Common\\WhiteIconFrame")
   b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
   b.count:SetPoint("BOTTOMRIGHT", -3, 3)
+  -- à prendre au coffre (demandes acceptées, composants de mes commandes) : surligné, quantité en haut à gauche
+  b.take = b:CreateTexture(nil, "OVERLAY", nil, 7)
+  b.take:SetTexture("Interface\\Buttons\\UI-ActionButton-Border"); b.take:SetBlendMode("ADD"); b.take:SetVertexColor(0.2, 1, 0.3)
+  b.take:SetPoint("CENTER"); b.take:SetSize(SLOT * 1.9, SLOT * 1.9); b.take:Hide()
+  b.takeN = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall"); b.takeN:SetPoint("TOPLEFT", 3, -3)
+  b.takeN:SetTextColor(0.3, 1, 0.4)
   b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
   b:SetScript("OnEnter", function(self)
-    if self.item then showItemTooltip(self, self.item.id, { { "Clic droit : faire une demande", 0.6, 0.8, 1 } }) end
+    if not self.item then return end
+    local extra = { { "Clic droit : faire une demande", 0.6, 0.8, 1 } }
+    if self.toTake then table.insert(extra, 1, { ("À prendre au coffre : %d"):format(self.toTake), 0.3, 1, 0.4 }) end
+    showItemTooltip(self, self.item.id, extra)
   end)
   b:SetScript("OnLeave", GameTooltip_Hide)
   b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -156,9 +165,12 @@ end
 
 local function refreshGrid(bank)
   local tab = bank and bank.tabs[state.tab]
+  local take = BF.ToTake and BF.ToTake() or {}
   for s = 1, 98 do
     local b, it = slots[s], tab and tab.slots and tab.slots[s]
     b.item = it
+    b.toTake = it and take[it.id] or nil
+    b.take:SetShown(b.toTake ~= nil); b.takeN:SetText(b.toTake and ("-" .. b.toTake) or "")
     if it then
       b.icon:SetTexture(itemIcon(it.id)); b.icon:Show()
       b.count:SetText(it.n > 1 and it.n or "")
@@ -226,7 +238,8 @@ local function refreshList()
     else
       r.icon:SetTexture(itemIcon(e.id)); r.icon:Show()
       local c = qualityColor(e.id)
-      r.text:SetText((c and c.hex or "|cffffffff") .. e.name .. "|r")
+      local t = BF.ToTake and BF.ToTake()[e.id]
+      r.text:SetText((c and c.hex or "|cffffffff") .. e.name .. "|r" .. (t and ("  |cff33ff33(à prendre : " .. t .. ")|r") or ""))
       r.count:SetText(e.n); r:Show()
     end
   end
@@ -334,8 +347,7 @@ local function place()
   f:ClearAllPoints()
   local pos = BrowzForeverDB.ui.pos
   if pos then f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", pos.x, pos.y)
-  elseif _G.OffhandMainhandFrame then f:SetPoint("CENTER", _G.OffhandMainhandFrame, "CENTER")
-  else f:SetPoint("CENTER") end
+  else BF.Win.Center(f) end
 end
 
 -- Ouvre la fenêtre principale sur un onglet (« bdg », « demandes », « craft », « liaison »)

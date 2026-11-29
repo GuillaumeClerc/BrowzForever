@@ -2,7 +2,7 @@
 local ADDON, BF = ...
 _G.BrowzForever = BF
 
-BF.VERSION = "0.19.0"
+BF.VERSION = "0.20.0"
 BF.GUILD_NAME = "Browz Forever"   -- l'addon ne fait rien en dehors de cette guilde
 
 local function defaults()
@@ -99,6 +99,68 @@ function BF.Ago(t)
   if d < 3600 then return ("il y a %d min"):format(math.floor(d / 60)) end
   if d < 86400 then return ("il y a %d h"):format(math.floor(d / 3600)) end
   return ("il y a %d j"):format(math.floor(d / 86400))
+end
+
+-- Fenêtres : déplaçables, position retenue, et bien placées avec ou sans Offhand ------------------------
+-- Offhand étale l'interface sur deux écrans : le « milieu » de UIParent tombe alors entre les deux. Les fenêtres
+-- s'ouvrent donc au milieu de l'écran de jeu (OffhandMainhandFrame s'il existe), sauf si le joueur les a déplacées.
+BF.Win = {}
+local function winDB()
+  BrowzForeverDB.ui.win = BrowzForeverDB.ui.win or {}
+  return BrowzForeverDB.ui.win
+end
+function BF.Win.PlayArea()
+  local m = _G.OffhandMainhandFrame
+  if m and m.GetCenter and m:GetCenter() and m:GetWidth() > 0 then return m end
+  return UIParent
+end
+-- au milieu de l'écran de jeu (dx, dy : décalage)
+function BF.Win.Center(frame, dx, dy)
+  frame:ClearAllPoints()
+  frame:SetPoint("CENTER", BF.Win.PlayArea(), "CENTER", dx or 0, dy or 0)
+end
+-- key : nom de la position retenue ; place(frame) : placement par défaut (sinon au milieu de l'écran de jeu)
+function BF.Win.Movable(frame, key, place)
+  frame:SetMovable(true); frame:EnableMouse(true); frame:RegisterForDrag("LeftButton"); frame:SetClampedToScreen(true)
+  frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  frame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local l, t = self:GetLeft(), self:GetTop()
+    if l and t and BrowzForeverDB then
+      local k = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
+      winDB()[key] = { l = l * k, t = t * k }
+    end
+  end)
+  frame.bfWinKey, frame.bfWinPlace = key, place
+end
+-- à appeler à l'ouverture : position retenue, sinon placement par défaut
+function BF.Win.Place(frame)
+  local p = BrowzForeverDB and frame.bfWinKey and winDB()[frame.bfWinKey]
+  frame:ClearAllPoints()
+  if p then
+    local k = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
+    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.l * k, p.t * k)
+  elseif frame.bfWinPlace then frame.bfWinPlace(frame)
+  else BF.Win.Center(frame) end
+end
+-- fenêtres « à côté de la fenêtre principale » : une seule ouverte à la fois (sinon elles se superposent)
+local sideGroup = {}
+function BF.Win.Side(frame)
+  sideGroup[#sideGroup + 1] = frame
+  frame:HookScript("OnShow", function(self)
+    for _, o in ipairs(sideGroup) do if o ~= self and o:IsShown() then o:Hide() end end
+  end)
+end
+-- à droite de la fenêtre principale si elle est ouverte, sinon au milieu de l'écran de jeu
+function BF.Win.NextToMain(frame)
+  local main = BF.MainFrame
+  frame:ClearAllPoints()
+  if main and main:IsShown() then frame:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0) else BF.Win.Center(frame) end
+end
+function BF.Win.Reset()
+  if not BrowzForeverDB then return end
+  BrowzForeverDB.ui.win = {}
+  BrowzForeverDB.ui.pos = nil
 end
 
 -- Événements -------------------------------------------------------------------

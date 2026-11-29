@@ -111,8 +111,8 @@ end
 function Req.Accept(r)
   update(r, "acceptee", { by = BF.MyName(), at = GetServerTime() })
   BF.Print(("Demande de %s acceptée."):format(short(r.who)))
-  if BF.Bank.IsReady() then Req.Withdraw() else
-    BF.Print("Les objets seront retirés à ta prochaine ouverture du coffre de guilde.")
+  if BF.Bank.IsReady() then Req.AskWithdraw() else
+    BF.Print("Les objets seront à retirer à ta prochaine ouverture du coffre de guilde (avec confirmation).")
   end
 end
 function Req.Refuse(r) update(r, "refusee", { by = BF.MyName(), at = GetServerTime() }) end
@@ -378,20 +378,93 @@ function Req.Withdraw()
   end)
 end
 
+-- Ce qu'il reste à retirer pour les demandes que j'ai acceptées (sacs déjà comptés) :
+-- liste de { r = demande, items = { [id] = n } } et total { [id] = n }
+function Req.ToWithdraw()
+  local out, total, inBags = {}, {}, {}
+  for _, r in ipairs(Req.List(function(x) return x.status == "acceptee" and x.by == BF.MyName() end)) do
+    local items, any = {}, false
+    for id, n in pairs(r.items) do
+      if inBags[id] == nil then inBags[id] = bagCount(id) end
+      local take = math.max(0, n - inBags[id])
+      inBags[id] = math.max(0, inBags[id] - n)      -- les sacs servent d'abord aux premières demandes
+      if take > 0 then items[id] = take; total[id] = (total[id] or 0) + take; any = true end
+    end
+    if any then out[#out + 1] = { r = r, items = items } end
+  end
+  return out, total
+end
+
+-- Confirmation avant de toucher au coffre : la guilde veut voir ce qui va être retiré, et pour qui
+local confirm
+local function mkButton(parent, text, w, onClick)
+  local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+  b:SetSize(w, 22); b:SetText(text); b:SetScript("OnClick", onClick)
+  return b
+end
+local function confirmFrame()
+  if confirm then return confirm end
+  confirm = CreateFrame("Frame", "BrowzForeverWithdrawConfirm", UIParent, "BasicFrameTemplateWithInset")
+  confirm:SetSize(420, 260); confirm:SetFrameStrata("DIALOG"); confirm:Hide()
+  BF.Win.Movable(confirm, "withdrawConfirm", function(fr) BF.Win.Center(fr, 0, 60) end)
+  tinsert(UISpecialFrames, "BrowzForeverWithdrawConfirm")
+  confirm.title = confirm:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  confirm.title:SetPoint("TOP", 0, -5); confirm.title:SetText("Browz Forever — Retrait au coffre")
+  confirm.text = confirm:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  confirm.text:SetPoint("TOPLEFT", 16, -32); confirm.text:SetPoint("TOPRIGHT", -16, -32)
+  confirm.text:SetJustifyH("LEFT"); confirm.text:SetJustifyV("TOP"); confirm.text:SetSpacing(3)
+  confirm.yes = mkButton(confirm, "Retirer", 120, function()
+    confirm:Hide(); Req.confirmed = true; Req.Withdraw()
+  end)
+  confirm.yes:SetPoint("BOTTOMRIGHT", -14, 12)
+  confirm.no = mkButton(confirm, "Plus tard", 100, function()
+    confirm:Hide(); BF.Print("Retrait reporté : bouton « Retirer maintenant » à côté du coffre quand tu veux.")
+  end)
+  confirm.no:SetPoint("RIGHT", confirm.yes, "LEFT", -8, 0)
+  return confirm
+end
+
+function Req.AskWithdraw()
+  if not BF.Bank.IsReady() or running then return end
+  local todo = Req.ToWithdraw()
+  if #todo == 0 then return end
+  local lines = {}
+  for i, t in ipairs(todo) do
+    if i > 6 then lines[#lines + 1] = ("|cff999999… et %d autre(s) demande(s)|r"):format(#todo - 6); break end
+    local why = t.r.why or ""
+    local craft, forWho = why:match("^Craft « (.-) » pour (.+)$")
+    local head = craft and ("Pour le craft « |cffffffff%s|r » de |cffffffff%s|r"):format(craft, forWho)
+      or ("Pour la demande de |cffffffff%s|r"):format(short(t.r.who))
+    lines[#lines + 1] = head .. " :\n    " .. Req.ItemsText(t.items)
+  end
+  local fr = confirmFrame()
+  fr.text:SetText("Veux-tu retirer du coffre :\n\n" .. table.concat(lines, "\n") ..
+    "\n\n|cff999999Les objets à prendre sont surlignés dans le coffre.|r")
+  fr:SetHeight(math.min(520, 90 + fr.text:GetStringHeight()))
+  if not fr:IsShown() then BF.Win.Place(fr) end
+  fr:Show()
+end
+
 BF.Bank.OnLoaded(function()
   withdrawLog = {}
+  Req.confirmed = false
   if BF.IsOfficer() then
     Req.ShowSide()
-    C_Timer.After(0.5, Req.Withdraw)
+    C_Timer.After(0.5, Req.AskWithdraw)
   end
 end)
-BF.Bank.OnClosed(function() if Req.side then Req.side:Hide() end end)
+BF.Bank.OnClosed(function()
+  Req.confirmed = false
+  if Req.side then Req.side:Hide() end
+  if confirm then confirm:Hide() end
+end)
 
--- Retrait bloqué (sacs pleins) : on réessaie tout seul dès que des cases se libèrent, tant que le coffre est ouvert
+-- Retrait bloqué (sacs pleins) : on réessaie tout seul dès que des cases se libèrent, tant que le coffre est
+-- ouvert et que le retrait a été confirmé
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
 retry:SetScript("OnEvent", function()
-  if Req.withdrawWarning and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw() end
+  if Req.withdrawWarning and Req.confirmed and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw() end
 end)
 
 -- Mettre des objets précis (quantités exactes) dans des cases d'envoi : courrier ou échange.
@@ -602,7 +675,8 @@ local cart, cartOrder = {}, {}
 local CART_ROWS = 8
 local cw = CreateFrame("Frame", "BrowzForeverRequestCart", BF.MainFrame, "BasicFrameTemplateWithInset")
 cw:SetSize(380, 400)
-cw:SetPoint("TOPLEFT", BF.MainFrame, "TOPRIGHT", 4, 0)
+cw:SetFrameStrata("DIALOG")
+BF.Win.Movable(cw, "requestCart", BF.Win.NextToMain); BF.Win.Side(cw)
 cw:Hide()
 cw.title = cw:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 cw.title:SetPoint("TOP", 0, -5); cw.title:SetText("Nouvelle demande")
@@ -688,7 +762,7 @@ function Req.CartAdd(id, n)
   local before = cart[id] or 0
   cart[id] = math.min(stock, before + (n or 1))
   if cart[id] == before then BF.Print(("Il n'y a que %d × %s dans la banque."):format(stock, itemName(id))) end
-  cw:Show()
+  if not cw:IsShown() then BF.Win.Place(cw); cw:Show() end
   cartChanged()
 end
 
@@ -771,9 +845,8 @@ end
 function Req.ShowDetail(r)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
-    detail:SetSize(360, 420); detail:SetPoint("CENTER", 0, 40); detail:SetFrameStrata("DIALOG")
-    detail:SetMovable(true); detail:EnableMouse(true); detail:RegisterForDrag("LeftButton")
-    detail:SetScript("OnDragStart", detail.StartMoving); detail:SetScript("OnDragStop", detail.StopMovingOrSizing)
+    detail:SetSize(360, 420); detail:SetFrameStrata("DIALOG")
+    BF.Win.Movable(detail, "requestDetail", function(fr) BF.Win.Center(fr, 0, 40) end)
     detail.title = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); detail.title:SetPoint("TOP", 0, -5)
     detail.head = label(detail); detail.head:SetPoint("TOPLEFT", 16, -32); detail.head:SetPoint("RIGHT", -16, 0)
     detail.head:SetWordWrap(true); detail.head:SetJustifyV("TOP")
@@ -821,6 +894,7 @@ function Req.ShowDetail(r)
     detail.cancel:SetPoint("BOTTOMLEFT", 12, 12)
   end
   detail.cancel:SetShown(Req.CanCancel(r) and not canDecide)
+  if not detail:IsShown() then BF.Win.Place(detail) end
   detail:Show()
 end
 
@@ -945,6 +1019,7 @@ function Req.ShowSide()
   if not Req.side then
     local s = CreateFrame("Frame", "BrowzForeverRequestsSide", gb, "BasicFrameTemplateWithInset")
     s:SetSize(330, 430)
+    BF.Win.Movable(s, "requestsSide", function(fr) fr:SetPoint("TOPLEFT", gb, "TOPRIGHT", 48, 0) end)
     s.title = s:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     s.title:SetPoint("TOP", 0, -5); s.title:SetText("Browz Forever — Demandes")
     for i = 1, 5 do
@@ -965,12 +1040,13 @@ function Req.ShowSide()
     end
     s.log = label(s, "GameFontHighlightSmall"); s.log:SetPoint("TOPLEFT", 16, -306); s.log:SetPoint("RIGHT", -16, 0)
     s.log:SetWordWrap(true); s.log:SetJustifyV("TOP"); s.log:SetHeight(85)
-    s.hint = label(s, "GameFontNormalSmall"); s.hint:SetPoint("BOTTOMLEFT", 16, 12); s.hint:SetPoint("RIGHT", -16, 0)
+    s.withdraw = button(s, "Retirer maintenant", 140, function() Req.confirmed = true; Req.Withdraw() end)
+    s.withdraw:SetPoint("BOTTOMRIGHT", -12, 10)
+    s.hint = label(s, "GameFontNormalSmall"); s.hint:SetPoint("BOTTOMLEFT", 16, 12); s.hint:SetPoint("RIGHT", s.withdraw, "LEFT", -6, 0)
     s.hint:SetWordWrap(true)
     Req.side = s
   end
-  Req.side:ClearAllPoints()
-  Req.side:SetPoint("TOPLEFT", gb, "TOPRIGHT", 48, 0)   -- à droite des icônes d'onglets du coffre
+  BF.Win.Place(Req.side)   -- par défaut à droite des icônes d'onglets du coffre
   Req.side:Show()
   Req.RefreshSide()
 end
@@ -1006,8 +1082,10 @@ function Req.RefreshSide()
   if Req.withdrawWarning then logText = Req.withdrawWarning .. (logText ~= "" and ("\n\n" .. logText) or "") end
   s.log:SetText(logText)
   local ready = #Req.List(function(r) return r.status == "retiree" and r.by == BF.MyName() end) > 0
+  local todo = #Req.ToWithdraw() > 0
+  s.withdraw:SetShown(todo and BF.Bank.IsReady())
   s.hint:SetText(ready and "|cff33ff33Va à la boîte aux lettres : tout sera pré-rempli, tu n'auras plus qu'à envoyer !|r"
-    or "Accepter retire les objets dans tes sacs.")
+    or (todo and "Objets à retirer surlignés dans le coffre." or "Accepter : les objets seront retirés après ta confirmation."))
 end
 
 BF.commands["demandes"] = function() BF.OpenMain("demandes") end
@@ -1080,9 +1158,8 @@ local function showPopup()
   if #waitingMine == 0 then if dw then dw:Hide() end return end
   if not dw then
     dw = CreateFrame("Frame", "BrowzForeverDiscordRequests", UIParent, "BasicFrameTemplateWithInset")
-    dw:SetSize(460, 330); dw:SetPoint("CENTER", 0, 80); dw:SetFrameStrata("DIALOG")
-    dw:SetMovable(true); dw:EnableMouse(true); dw:RegisterForDrag("LeftButton")
-    dw:SetScript("OnDragStart", dw.StartMoving); dw:SetScript("OnDragStop", dw.StopMovingOrSizing)
+    dw:SetSize(460, 330); dw:SetFrameStrata("DIALOG")
+    BF.Win.Movable(dw, "discordRequests", function(fr) BF.Win.Center(fr, 0, 80) end)
     dw.title = dw:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); dw.title:SetPoint("TOP", 0, -5)
     dw.title:SetText("Browz Forever — demandes faites sur Discord")
     dw.intro = label(dw); dw.intro:SetPoint("TOPLEFT", 16, -32); dw.intro:SetPoint("RIGHT", -16, 0); dw.intro:SetWordWrap(true)
@@ -1123,6 +1200,7 @@ local function showPopup()
   end
   dw.more:SetText(#waitingMine > #dwRows and ("+ %d autre(s) (ajoute ou supprime les premières pour les voir)")
     :format(#waitingMine - #dwRows) or "")
+  if not dw:IsShown() then BF.Win.Place(dw) end
   dw:Show()
 end
 
