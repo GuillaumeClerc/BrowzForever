@@ -1093,8 +1093,15 @@ function showDetail(r)
     detail.cancel:SetPoint("BOTTOMLEFT", 12, 12)
   end
   detail.cancel:SetShown(Req.CanCancel(r) and not canDecide)
-  if not detail:IsShown() then BF.Win.Place(detail) end
-  detail:Show(); BF.Win.Raise(detail)   -- déjà ouverte derrière une autre fenêtre : elle repasse devant
+  -- toujours replacée à l'ouverture (collée à droite de la fenêtre principale, ou là où le joueur l'a déplacée)
+  BF.Win.Place(detail)
+  detail:SetAlpha(1); detail:SetScale(1)
+  detail:Show(); BF.Win.Raise(detail)
+  -- filet de sécurité : si elle se retrouve hors de l'écran, au milieu de l'écran
+  local l, t = detail:GetLeft(), detail:GetTop()
+  if not l or not t or l < 0 or t > UIParent:GetTop() + 5 or l > UIParent:GetRight() - 50 or t < 50 then
+    detail:ClearAllPoints(); detail:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+  end   -- déjà ouverte derrière une autre fenêtre : elle repasse devant
 end
 
 local function makeList(parent, n, withButtons)
@@ -1143,10 +1150,10 @@ local function fillRow(row, r, mode)
   local when = BF.Ago(r.t)
   if mode == "mine" or (mode == "hist" and r.who == BF.MyName()) then
     row.top:SetText(Req.Label(r))
-    row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  « " .. r.why .. " »") or ""))
+    row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  " .. r.why) or ""))
   else
     row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.Label(r))
-    row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  « " .. r.why .. " »") or ""))
+    row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  " .. r.why) or ""))
   end
   row.b1:Hide(); row.b2:Hide(); row.act1, row.act2 = nil, nil
   if mode == "mine" and Req.CanCancel(r) then
@@ -1278,7 +1285,7 @@ function Req.RefreshSide()
     row.r = r
     if r then
       row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.Label(r))
-      row.mid:SetText(r.why and ("« " .. r.why .. " »") or "")
+      row.mid:SetText(r.why or "")
       local pending = r.status == "attente"
       local take = not pending and toTake[r.id] and BF.Bank.IsReady()
       row.b1:SetText(pending and "Accepter" or "Retirer")
@@ -1406,7 +1413,7 @@ local function showPopup()
     row.r = r
     if r then
       row.top:SetText(("|cffffffff%s|r : %s"):format(short(r.who), Req.Label(r)))
-      row.bottom:SetText(r.why and ("« " .. r.why .. " »") or "")
+      row.bottom:SetText(r.why or "")
       row:Show()
     else row:Hide() end
   end

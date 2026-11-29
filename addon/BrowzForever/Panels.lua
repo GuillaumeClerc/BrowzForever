@@ -290,6 +290,10 @@ BF.commands["diag"] = function()
     local f = _G[name]
     if f and f:IsShown() then
       BF.Print(("|cffffd100%s|r : %s, actif : %s"):format(name, info(f), tostring(BF.Win.Active and BF.Win.Active() == f)))
+      BF.Print(("   position %s, %s · taille %d × %d · visible %s · transparence %.2f · échelle %.2f · parent %s")
+        :format(tostring(f:GetLeft() and math.floor(f:GetLeft())), tostring(f:GetTop() and math.floor(f:GetTop())),
+          f:GetWidth(), f:GetHeight(), tostring(f:IsVisible()), f:GetEffectiveAlpha(), f:GetEffectiveScale(),
+          f:GetParent() and (f:GetParent():GetName() or "?") or "aucun"))
       for i, c in ipairs({ f:GetChildren() }) do
         local label = c.GetText and c:GetText() or c:GetName() or c:GetObjectType()
         BF.Print(("   %d. %s : %s"):format(i, tostring(label):sub(1, 20), info(c)))
