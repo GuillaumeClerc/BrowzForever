@@ -260,11 +260,32 @@ BF.commands["fenetres"] = function()
 end
 BF.commands["fenêtres"] = BF.commands["fenetres"]
 -- Diagnostic des fenêtres (plan, niveau, souris) : à copier pour Claude quand une fenêtre ne répond plus
+local probe = false
+local probeFrame = CreateFrame("Frame")
+probeFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
+probeFrame:SetScript("OnEvent", function()
+  if not probe then return end
+  probe = false
+  local foci = (GetMouseFoci and GetMouseFoci()) or { GetMouseFocus and GetMouseFocus() }
+  if not foci or not foci[1] then BF.Print("Diag : rien sous la souris."); return end
+  for _, f in ipairs(foci) do
+    local chain, x = {}, f
+    for _ = 1, 6 do
+      if not x or x == UIParent then break end
+      chain[#chain + 1] = ("%s[%s %d%s]"):format(x:GetName() or x:GetObjectType(), x:GetFrameStrata(), x:GetFrameLevel(),
+        (x.IsMouseEnabled and x:IsMouseEnabled()) and " souris" or "")
+      x = x:GetParent()
+    end
+    BF.Print("Sous la souris : " .. table.concat(chain, " < "))
+  end
+end)
 BF.commands["diag"] = function()
   local function info(f)
     return ("%s niv %d%s%s"):format(f:GetFrameStrata(), f:GetFrameLevel(), f:IsMouseEnabled() and " souris" or "",
       f:IsShown() and "" or " caché")
   end
+  probe = true
+  BF.Print("|cffffd100Diag :|r clique maintenant sur l'élément qui ne répond pas (bouton, champ, ligne de demande).")
   for _, name in ipairs({ "BrowzForeverBankFrame", "BrowzForeverOrderNew", "BrowzForeverRequestCart", "BrowzForeverRequestDetail" }) do
     local f = _G[name]
     if f and f:IsShown() then

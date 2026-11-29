@@ -394,7 +394,8 @@ function Req.Withdraw(only)
     end
     changed()
     Req.onIdle = function()          -- retrait fini : statuts recalés sur les sacs, puis demande suivante
-      Req.SyncWithBags(); Req.AskWithdraw()
+      Req.SyncWithBags()
+      if Req.chain then Req.chain = nil; Req.AskWithdraw() end
     end
   end)
 end
@@ -482,7 +483,7 @@ local function confirmFrame()
   confirm.text:SetJustifyH("LEFT"); confirm.text:SetJustifyV("TOP"); confirm.text:SetSpacing(3)
   confirm.yes = mkButton(confirm, "Retirer", 120, function()
     confirm:Hide()
-    if confirm.rid then Req.WithdrawOne(confirm.rid) end
+    if confirm.rid then Req.WithdrawOne(confirm.rid, true) end
   end)
   confirm.yes:SetPoint("BOTTOMRIGHT", -14, 12)
   confirm.no = mkButton(confirm, "Plus tard", 100, function()
@@ -495,9 +496,20 @@ local function confirmFrame()
   return confirm
 end
 
+-- la demande affichée dans la confirmation a été annulée, retirée… ailleurs : la confirmation se ferme
+Req.OnChange(function()
+  if confirm and confirm:IsShown() and confirm.rid then
+    local r = db()[confirm.rid]
+    if not r or r.status ~= "acceptee" then confirm:Hide() end
+  end
+end)
+
 -- Une confirmation par demande, l'une après l'autre (« Plus tard » passe à la suivante jusqu'à la prochaine ouverture)
 Req.postponed, Req.confirmedIds = {}, {}
-function Req.WithdrawOne(rid)
+-- chain : lancé depuis la fenêtre de confirmation → à la fin, on propose la demande suivante (pas depuis un bouton
+-- « Retirer » du panneau : là, on retire seulement celle-ci)
+function Req.WithdrawOne(rid, chain)
+  Req.chain = chain
   Req.confirmedIds[rid] = true
   Req.Withdraw({ [rid] = true })
 end
@@ -1210,6 +1222,7 @@ function Req.ShowSide()
     s.log = label(s, "GameFontHighlightSmall"); s.log:SetPoint("TOPLEFT", 16, -306); s.log:SetPoint("RIGHT", -16, 0)
     s.log:SetWordWrap(true); s.log:SetJustifyV("TOP"); s.log:SetHeight(85)
     s.withdraw = button(s, "Tout retirer", 110, function()
+      Req.chain = nil
       for _, t in ipairs(Req.ToWithdraw()) do Req.confirmedIds[t.r.id] = true end
       Req.Withdraw(Req.confirmedIds)
     end)
