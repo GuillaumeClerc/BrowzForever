@@ -39,16 +39,17 @@ local function bagCount(id) return (C_Item.GetItemCount and C_Item.GetItemCount(
 -- Format : 1^id^demandeur^heure^métier^recette^quantité^explication^statut^artisan^commission^dernière modif^note
 function Ord.Serialize(o)
   return table.concat({ "1", clean(o.id), clean(o.who), o.t or 0, o.prof, o.recipe, o.qty or 1, clean(o.why),
-    o.status, clean(o.crafter), o.fee or 0, o.upd or 0, clean(o.note), clean(o.piece) }, "^")
+    o.status, clean(o.crafter), o.fee or 0, o.upd or 0, clean(o.note), clean(o.piece),
+    clean(o.title) }, "^")   -- titre ajouté en 0.20 (ignoré par les anciennes versions)
 end
 
 function Ord.Parse(s)
-  local v, id, who, t, prof, recipe, qty, why, status, crafter, fee, upd, note, piece = strsplit("^", s)
+  local v, id, who, t, prof, recipe, qty, why, status, crafter, fee, upd, note, piece, title = strsplit("^", s)
   if v ~= "1" or not STATUS[status or ""] then return end
   local function opt(x) return (x and x ~= "" and x ~= " ") and x or nil end
   return { id = id, who = who, t = tonumber(t) or 0, prof = tonumber(prof), recipe = tonumber(recipe),
     qty = tonumber(qty) or 1, why = opt(why), status = status, crafter = opt(crafter), fee = tonumber(fee) or 0,
-    upd = tonumber(upd) or 0, note = opt(note), piece = opt(piece) }
+    upd = tonumber(upd) or 0, note = opt(note), piece = opt(piece), title = opt(title and strtrim(title)) }
 end
 
 -- Enchantements : la commande porte sur une pièce d'équipement (« emplacement:objet »), pas une quantité
@@ -121,6 +122,7 @@ local function store(o)
   if cur and (cur.upd or 0) >= (o.upd or 0) then return false end
   if cur and cur.made and o.status == "prise" then o.made = cur.made end   -- compteur local de fabrication
   if cur and cur.piece and not o.piece then o.piece = cur.piece end         -- mise à jour venue de Discord
+  if cur and cur.title and not o.title then o.title = cur.title end         -- mise à jour venue d'une ancienne version
   db()[o.id] = o
   for id, x in pairs(db()) do
     if FINAL[x.status] and GetServerTime() - (x.upd or 0) > 30 * DAY then db()[id] = nil end
@@ -151,7 +153,12 @@ function Ord.List(filter)
   return out
 end
 
+-- Nom affiché : le titre perso s'il y en a un, sinon la recette (Ord.RecipeLabel : toujours la recette)
 function Ord.Name(o)
+  if o.title then return o.title end
+  return Ord.RecipeLabel(o)
+end
+function Ord.RecipeLabel(o)
   local n = Craft.RecipeName(o.prof, o.recipe)
   if o.prof == 333 then
     local slot = (o.piece or ""):match("^(%d+)")
@@ -283,10 +290,10 @@ lf:SetScript("OnEvent", function()
 end)
 
 -- Actions ----------------------------------------------------------------------------------------
-function Ord.Create(prof, recipe, qty, why, piece)
+function Ord.Create(prof, recipe, qty, why, piece, title)
   local now = GetServerTime()
   local o = { id = me() .. "-c" .. now, who = me(), t = now, prof = prof, recipe = recipe, qty = math.max(1, qty or 1),
-    why = why, status = "ouverte", fee = 0, upd = now, piece = piece }
+    why = why, status = "ouverte", fee = 0, upd = now, piece = piece, title = title ~= "" and title or nil }
   db()[o.id] = o
   publish(o)
   changed()
@@ -339,7 +346,7 @@ end
 -- artisans, et une vraie zone de texte pour l'explication.
 local NW_W = 340
 local nw = CreateFrame("Frame", "BrowzForeverOrderNew", UIParent, "BasicFrameTemplateWithInset")
-nw:SetSize(NW_W, 480); nw:SetFrameStrata("DIALOG"); nw:Hide()
+nw:SetSize(NW_W, 524); nw:SetFrameStrata("DIALOG"); nw:Hide()
 BF.Win.Movable(nw, "orderNew", BF.Win.NextToMain); BF.Win.Side(nw)
 tinsert(UISpecialFrames, "BrowzForeverOrderNew")
 nw.title = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); nw.title:SetPoint("TOP", 0, -5)
@@ -455,6 +462,17 @@ nw.who = nw:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 nw.who:SetPoint("TOPLEFT", nw.compState, "BOTTOMLEFT", 0, -6); nw.who:SetPoint("RIGHT", -14, 0)
 nw.who:SetJustifyH("LEFT"); nw.who:SetWordWrap(true)
 
+-- titre perso (facultatif)
+local tLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+tLabel:SetPoint("BOTTOMLEFT", 18, 150); tLabel:SetText("Titre")
+local tHint = nw:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); tHint:SetPoint("LEFT", tLabel, "RIGHT", 8, 0)
+tHint:SetText("(facultatif, remplace le nom de la recette dans les listes)")
+nw.titleBox = CreateFrame("EditBox", nil, nw, "InputBoxTemplate")
+nw.titleBox:SetPoint("BOTTOMLEFT", 24, 124); nw.titleBox:SetPoint("BOTTOMRIGHT", -18, 124); nw.titleBox:SetHeight(20)
+nw.titleBox:SetAutoFocus(false); nw.titleBox:SetMaxLetters(60)
+nw.titleBox:SetScript("OnEscapePressed", nw.titleBox.ClearFocus)
+nw.titleBox:SetScript("OnEnterPressed", nw.titleBox.ClearFocus)
+
 -- zone de texte (plusieurs lignes à l'écran, envoyée sur une seule)
 local wLabel = nw:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 wLabel:SetPoint("BOTTOMLEFT", 18, 104); wLabel:SetText("Explication")
@@ -530,7 +548,8 @@ send:SetScript("OnClick", function()
   if nw.prof == 333 and not (nw.pick and nw.pick.item) then
     BF.Print("Choisis la pièce à enchanter (portée ou dans tes sacs)."); return
   end
-  Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why, nw.prof == 333 and nw.piece or nil)
+  Ord.Create(nw.prof, nw.recipe, tonumber(nw.qty:GetText()) or 1, why, nw.prof == 333 and nw.piece or nil,
+    strtrim(((nw.titleBox:GetText() or ""):gsub("[%^;,~|#@]", " "))))
   nw:Hide()
   if Ord.ShowOrders then Ord.ShowOrders() end
 end)
@@ -542,7 +561,7 @@ function Ord.OpenNew(prof, recipe)
   local L = Craft.Lib()
   nw.sub:SetText(("%s · niveau %s · %s"):format(Craft.PROF_NAMES[prof] or prof, (L and L:GetRequiredSkill(prof, recipe)) or "?",
     Craft.CategoryOf(prof, recipe)))
-  nw.qty:SetText("1"); nw.why:SetText("")
+  nw.qty:SetText("1"); nw.why:SetText(""); nw.titleBox:SetText("")
   -- enchantement : une pièce, pas de quantité
   local single = prof == 333
   for _, w in ipairs({ qLabel, minus, plus, nw.qty }) do w:SetShown(not single) end
@@ -756,6 +775,7 @@ local function fillView()
     ("Quantité : |cffffffff%d|r"):format(o.qty or 1),
     ("Demandée par |cffffffff%s|r le %s"):format(short(o.who), date("%d/%m à %H:%M", o.t)),
   }
+  if o.title then table.insert(lines, 1, "Recette : |cffffffff" .. Ord.RecipeLabel(o) .. "|r") end
   if o.crafter then lines[#lines + 1] = "Artisan : |cffffffff" .. short(o.crafter) .. "|r" end
   if (o.fee or 0) > 0 then lines[#lines + 1] = "Commission : " .. money(o.fee) end
   if o.crafter == me() and o.status == "prise" then
@@ -818,7 +838,7 @@ function Ord.ShowOrders() if BF.OpenMain then BF.OpenMain("craft") end; setMode(
 
 local LIST_W, ROW_H, ROWS = 300, 30, 9
 local title = view:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-title:SetPoint("TOPLEFT", 20, -32); title:SetText("Commandes de craft")
+title:SetPoint("TOPLEFT", 20, -32); title:SetJustifyH("LEFT"); title:SetWordWrap(false); title:SetText("Commandes de craft")
 local hint = view:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 hint:SetPoint("TOPLEFT", 20, -56); hint:SetWidth(LIST_W); hint:SetJustifyH("LEFT")
 hint:SetText("Ouvertes, en cours, et tes commandes terminées récentes")
@@ -868,6 +888,7 @@ histBtn:SetSize(110, 20); histBtn:SetPoint("TOPRIGHT", -140, -30)
 local trackBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
 trackBtn:SetSize(130, 20); trackBtn:SetPoint("RIGHT", histBtn, "LEFT", -6, 0); trackBtn:SetText("Suivi composants")
 trackBtn:SetScript("OnClick", function() if BF.ToggleTracker then BF.ToggleTracker() end end)
+title:SetPoint("RIGHT", trackBtn, "LEFT", -8, 0)   -- le titre s'arrête avant les boutons
 
 local function setButton(b, text, fn)
   if text then b:SetText(text); b:SetScript("OnClick", fn); b:Show() else b:Hide() end
@@ -887,6 +908,7 @@ local function showDetail()
     ("Demandée par %s le %s"):format(short(o.who), date("%d/%m à %H:%M", o.t)),
     "Statut : " .. Ord.StatusText(o),
   }
+  if o.title then table.insert(lines, 1, "Recette : " .. Ord.RecipeLabel(o)) end
   if o.crafter then lines[#lines + 1] = "Artisan : " .. short(o.crafter) end
   if (o.fee or 0) > 0 then lines[#lines + 1] = "Commission : " .. money(o.fee) end
   if o.piece then lines[#lines + 1] = "Pièce à enchanter : |cffffffff" .. (Ord.PieceText(o) or "?") .. "|r" end
@@ -942,7 +964,7 @@ local function refresh()
   local nHist = #Ord.List(function(x) return FINAL[x.status] and (x.who == me() or x.crafter == me() or BF.IsOfficer())
     and GetServerTime() - (x.upd or 0) < 30 * DAY end)
   histBtn:SetText(history and "En cours" or ("Historique (%d)"):format(nHist))
-  title:SetText(history and "Historique des commandes" or "Commandes de craft")
+  title:SetText(history and "Historique" or "Commandes de craft")
   if #list == 0 then hint:SetText(history and "Rien de terminé ces 30 derniers jours." or "Aucune commande en cours.")
   else hint:SetText(history and "Livrées et annulées, 30 derniers jours (clic : détail)" or "Ouvertes et en cours (clic : détail)") end
   showDetail()

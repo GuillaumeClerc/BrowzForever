@@ -27,6 +27,7 @@ f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
 f:SetClampedToScreen(true)
 f:Hide()
 tinsert(UISpecialFrames, "BrowzForeverBankFrame")
+BF.Win.Stack(f)   -- passe devant les autres fenêtres de l'addon quand on clique dessus
 f:SetScript("OnDragStart", f.StartMoving)
 f:SetScript("OnDragStop", function(self)
   self:StopMovingOrSizing()

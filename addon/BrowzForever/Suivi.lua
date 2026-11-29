@@ -101,7 +101,7 @@ BF.Bank.OnLoaded(later)
 -- Fenêtre « Suivi des composants » ------------------------------------------------------------------
 local ROWS, ROW_H = 16, 22
 local tw = CreateFrame("Frame", "BrowzForeverTracker", UIParent, "BasicFrameTemplateWithInset")
-tw:SetSize(430, 70 + ROWS * ROW_H); tw:SetFrameStrata("HIGH"); tw:Hide()
+tw:SetSize(430, 76 + ROWS * ROW_H); tw:SetFrameStrata("HIGH"); tw:Hide()
 BF.Win.Movable(tw, "tracker")
 tinsert(UISpecialFrames, "BrowzForeverTracker")
 tw.title = tw:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); tw.title:SetPoint("TOP", 0, -5)
@@ -151,6 +151,7 @@ local function build()
   local function add(o, role)
     local on = tracked(o)
     lines[#lines + 1] = { order = o, on = on,
+      name = Ord.Name(o), role = role,
       head = (on and "%s |cff999999— %s · %s|r" or "|cff777777%s — %s · masquée|r"):format(Ord.Name(o), role, on and Ord.StatusText(o) or "") }
     if not on then return end
     local comps = Ord.Components(o)
@@ -158,7 +159,7 @@ local function build()
     for _, c in ipairs(comps) do
       local b = bags(c.id)
       local col = Craft.CompColor(c.n, c.bank, b)
-      lines[#lines + 1] = { order = o, id = c.id, text = itemName(c.id),
+      lines[#lines + 1] = { order = o, id = c.id, text = itemName(c.id), n = c.n, b = b, bank = c.bank, col = col,
         right = ("%s%d|r |cff999999/ %d / %d|r"):format(col, c.n, b, c.bank) }
     end
   end
@@ -166,7 +167,9 @@ local function build()
   for _, o in ipairs(asked) do add(o, o.crafter and ("artisan : " .. short(o.crafter)) or "pas encore prise") end
 end
 
+local refreshHud
 function BF.RefreshTracker()
+  if refreshHud then refreshHud() end
   if not tw:IsShown() then return end
   build()
   off = math.max(0, math.min(off, #lines - ROWS))
@@ -189,9 +192,135 @@ tw:EnableMouseWheel(true)
 tw:SetScript("OnMouseWheel", function(_, d) off = off - d * 3; BF.RefreshTracker() end)
 tw:SetScript("OnShow", function() off = 0; BF.RefreshTracker() end)
 
+-- Affichage « journal » : comme le suivi des quêtes, texte seul sur fond transparent, déplaçable (barre du haut) et
+-- redimensionnable (coin en bas à droite). Seulement les commandes cochées dans la fenêtre.
+local function hudDB()
+  BrowzForeverDB.ui.hud = BrowzForeverDB.ui.hud or { w = 260, h = 220 }
+  return BrowzForeverDB.ui.hud
+end
+local LINE_H = 14
+local hud = CreateFrame("Frame", "BrowzForeverTrackerHUD", UIParent)
+hud:SetFrameStrata("MEDIUM"); hud:SetClampedToScreen(true); hud:SetMovable(true); hud:SetResizable(true); hud:Hide()
+if hud.SetResizeBounds then hud:SetResizeBounds(160, 70, 700, 900)
+elseif hud.SetMinResize then hud:SetMinResize(160, 70); hud:SetMaxResize(700, 900) end
+hud.bg = hud:CreateTexture(nil, "BACKGROUND"); hud.bg:SetAllPoints(); hud.bg:SetColorTexture(0, 0, 0, 0.25)
+local function saveHud()
+  local d = hudDB()
+  local k = hud:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  d.l, d.t = (hud:GetLeft() or 0) * k, (hud:GetTop() or 0) * k
+  d.w, d.h = hud:GetWidth(), hud:GetHeight()
+end
+-- barre du haut : glisser pour déplacer
+local bar = CreateFrame("Button", nil, hud)
+bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT"); bar:SetHeight(18)
+bar:EnableMouse(true); bar:RegisterForDrag("LeftButton")
+bar:SetScript("OnDragStart", function() hud:StartMoving() end)
+bar:SetScript("OnDragStop", function() hud:StopMovingOrSizing(); saveHud() end)
+bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal"); bar.text:SetPoint("LEFT", 4, 0)
+bar.text:SetText("Composants")
+local function smallBtn(text, tip, fn)
+  local b = CreateFrame("Button", nil, bar)
+  b:SetSize(16, 16)
+  b.t = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.t:SetPoint("CENTER"); b.t:SetText(text)
+  b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  b:SetScript("OnClick", fn)
+  b:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText(tip); GameTooltip:Show() end)
+  b:SetScript("OnLeave", GameTooltip_Hide)
+  return b
+end
+local function setMode(m) BrowzForeverDB.ui.trackerMode = m end
+local close = smallBtn("x", "Masquer (/browz suivi pour le réafficher)", function()
+  hud:Hide(); hudDB().shown = false
+end)
+close:SetPoint("RIGHT", -2, 0)
+local toWin = smallBtn("[ ]", "Affichage en fenêtre (choix des commandes suivies)", function()
+  hud:Hide(); hudDB().shown = false; setMode("fenetre"); BF.Win.Place(tw); tw:Show()
+end)
+toWin:SetPoint("RIGHT", close, "LEFT", -2, 0)
+-- coin pour redimensionner
+local grip = CreateFrame("Button", nil, hud)
+grip:SetSize(14, 14); grip:SetPoint("BOTTOMRIGHT", -1, 1); grip:EnableMouse(true)
+grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+grip:SetScript("OnMouseDown", function() hud:StartSizing("BOTTOMRIGHT") end)
+grip:SetScript("OnMouseUp", function() hud:StopMovingOrSizing(); saveHud(); refreshHud() end)
+hud:SetScript("OnSizeChanged", function() if refreshHud then refreshHud() end end)
+-- la molette fait défiler ; les clics traversent le texte (on peut cliquer le monde dessous)
+local hudOff, hudLines = 0, {}
+hud:EnableMouseWheel(true)
+hud:SetScript("OnMouseWheel", function(_, d) hudOff = hudOff - d * 2; refreshHud() end)
+local hudFS = {}
+local function fs(i)
+  if not hudFS[i] then
+    local f = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f:SetJustifyH("LEFT"); f:SetWordWrap(false)
+    hudFS[i] = f
+  end
+  return hudFS[i]
+end
+function refreshHud()
+  if not hud:IsShown() then return end
+  build()
+  wipe(hudLines)
+  for _, l in ipairs(lines) do
+    if l.head and l.on then
+      hudLines[#hudLines + 1] = { font = "GameFontNormalSmall", text = ("%s |cff999999· %s|r"):format(l.name, l.role) }
+    elseif not l.head and l.order and tracked(l.order) then
+      local t = "    " .. (l.text or "")
+      if l.n then
+        t = ("    %s : %s%d/%d|r%s"):format(l.text, l.col, math.min(l.b, l.n), l.n,
+          (l.b < l.n and l.bank > 0) and ("  |cff4fa3ffBDG %d|r"):format(l.bank) or "")
+      end
+      hudLines[#hudLines + 1] = { font = "GameFontHighlightSmall", text = t }
+    end
+  end
+  if #hudLines == 0 then hudLines[1] = { font = "GameFontDisableSmall", text = "Aucun composant à suivre." } end
+  local fit = math.max(1, math.floor((hud:GetHeight() - 22) / LINE_H))
+  hudOff = math.max(0, math.min(hudOff, #hudLines - fit))
+  for i = 1, math.max(fit, #hudFS) do
+    local l = i <= fit and hudLines[i + hudOff]
+    local f = fs(i)
+    if l then
+      f:SetFontObject(l.font); f:SetText(l.text)
+      f:ClearAllPoints(); f:SetPoint("TOPLEFT", 6, -20 - (i - 1) * LINE_H); f:SetPoint("RIGHT", hud, "RIGHT", -6, 0)
+      f:Show()
+    else f:Hide() end
+  end
+  bar.text:SetText(#hudLines > fit and ("Composants |cff999999(%d–%d sur %d, molette)|r"):format(hudOff + 1, hudOff + fit, #hudLines) or "Composants")
+end
+local function showHud()
+  local d = hudDB()
+  hud:SetSize(d.w or 260, d.h or 220)
+  hud:ClearAllPoints()
+  if d.l and d.t then
+    local k = UIParent:GetEffectiveScale() / hud:GetEffectiveScale()
+    hud:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.l * k, d.t * k)
+  else hud:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -80, -260) end   -- sous la mini-carte, comme les quêtes
+  d.shown = true
+  hud:Show(); refreshHud()
+end
+
+-- bouton dans la fenêtre : passer en affichage journal
+tw.mode = CreateFrame("Button", nil, tw, "UIPanelButtonTemplate")
+tw.mode:SetSize(130, 20); tw.mode:SetPoint("BOTTOMRIGHT", -10, 4); tw.mode:SetText("Affichage journal")
+tw.mode:SetScript("OnClick", function() setMode("journal"); tw:Hide(); showHud() end)
+tw.mode:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText("Affichage journal de quêtes")
+  GameTooltip:AddLine("Texte seul, fond transparent, toujours affiché. Déplace-le par sa barre du haut, redimensionne-le par le coin en bas à droite.", 1, 1, 1, true)
+  GameTooltip:Show()
+end)
+tw.mode:SetScript("OnLeave", GameTooltip_Hide)
+
 function BF.ToggleTracker()
+  if BrowzForeverDB.ui.trackerMode == "journal" then
+    if hud:IsShown() then hud:Hide(); hudDB().shown = false else showHud() end
+    return
+  end
   if tw:IsShown() then tw:Hide() else BF.Win.Place(tw); tw:Show() end
 end
+-- le journal revient à la connexion s'il était affiché
+BF.OnActive(function() if BrowzForeverDB.ui.trackerMode == "journal" and hudDB().shown then showHud() end end)
 Ord.OnChange(BF.RefreshTracker)
 BF.Bank.OnChange(BF.RefreshTracker)
 local tev = CreateFrame("Frame")

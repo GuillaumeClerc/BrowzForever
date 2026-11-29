@@ -863,7 +863,8 @@ def parse_request(s):
             items[m.group(1)] = int(m.group(2))
     try:
         return {"id": f[1], "who": f[2], "t": int(f[3] or 0), "items": items, "why": f[5].strip() or None,
-                "status": f[6], "by": f[7].strip() or None, "at": int(f[8] or 0), "upd": int(f[9] or 0)}
+                "status": f[6], "by": f[7].strip() or None, "at": int(f[8] or 0), "upd": int(f[9] or 0),
+                "title": (f[10].strip() or None) if len(f) > 10 else None}
     except ValueError:
         return None
 
@@ -878,7 +879,8 @@ def parse_order(s):
         return {"id": f[1], "who": f[2], "t": int(f[3] or 0), "prof": int(f[4] or 0), "recipe": int(f[5] or 0),
                 "qty": int(f[6] or 1), "why": f[7].strip() or None, "status": f[8], "crafter": f[9].strip() or None,
                 "fee": int(f[10] or 0), "upd": int(f[11] or 0), "note": (f[12].strip() or None) if len(f) > 12 else None,
-                "piece": (f[13].strip() or None) if len(f) > 13 else None}
+                "piece": (f[13].strip() or None) if len(f) > 13 else None,
+                "title": (f[14].strip() or None) if len(f) > 14 else None}
     except ValueError:
         return None
 

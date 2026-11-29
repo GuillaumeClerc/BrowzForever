@@ -50,14 +50,15 @@ function Req.Serialize(r)
   local items = {}
   for id, n in pairs(r.items) do items[#items + 1] = id .. "," .. n end
   return table.concat({ "1", clean(r.id), clean(r.who), r.t or 0, table.concat(items, ";"), clean(r.why), r.status,
-    clean(r.by), r.at or 0, r.upd or 0 }, "^")
+    clean(r.by), r.at or 0, r.upd or 0, clean(r.title) }, "^")    -- titre ajouté en 0.20 (ignoré par les anciennes)
 end
 
 function Req.Parse(s)
-  local v, id, who, t, items, why, status, by, at, upd = strsplit("^", s)
+  local v, id, who, t, items, why, status, by, at, upd, title = strsplit("^", s)
   if v ~= "1" or not STATUS[status or ""] then return end
   local r = { id = id, who = who, t = tonumber(t) or 0, items = {}, why = (why ~= "" and why ~= " ") and why or nil,
-    status = status, by = by ~= "" and by or nil, at = tonumber(at) or 0, upd = tonumber(upd) or 0 }
+    status = status, by = by ~= "" and by or nil, at = tonumber(at) or 0, upd = tonumber(upd) or 0,
+    title = title and strtrim(title) ~= "" and strtrim(title) or nil }
   for pair in (items or ""):gmatch("[^;]+") do
     local iid, n = pair:match("^(%d+),(%d+)$")
     if iid then r.items[tonumber(iid)] = tonumber(n) end
@@ -73,6 +74,7 @@ function Req.OnChange(fn) listeners[#listeners + 1] = fn end
 local function store(r)
   local cur = db()[r.id]
   if cur and (cur.upd or 0) >= (r.upd or 0) then return false end
+  if cur and cur.title and not r.title then r.title = cur.title end   -- mise à jour venue d'une ancienne version
   db()[r.id] = r
   -- ménage : les demandes terminées depuis plus de 30 jours
   for id, x in pairs(db()) do
@@ -95,16 +97,24 @@ local function update(r, status, extra)
   changed()
 end
 
-function Req.Create(items, why)
+-- Titre perso (facultatif) : résume une demande de plusieurs objets. Req.Label : le titre, sinon la liste des objets.
+function Req.Title(r) return r and r.title end
+function Req.Label(r)
+  if r.title then return "|cffffd100" .. r.title .. "|r" end
+  return Req.ItemsText(r.items)
+end
+
+function Req.Create(items, why, title)
   local any = false
   for _ in pairs(items) do any = true end
   if not any then return end
   local me, now = BF.MyName(), GetServerTime()
-  local r = { id = me .. "-" .. now, who = me, t = now, items = items, why = why, status = "attente", upd = now }
+  local r = { id = me .. "-" .. now, who = me, t = now, items = items, why = why, status = "attente", upd = now,
+    title = title and title ~= "" and title or nil }
   db()[r.id] = r
   publish(r)
   changed()
-  BF.Print("Demande envoyée aux officiers : " .. Req.ItemsText(items))
+  BF.Print("Demande envoyée aux officiers : " .. Req.Label(r))
   return r
 end
 
@@ -168,7 +178,7 @@ function Req.Receive(data, sender, relayed)
   -- officier en ligne : une nouvelle demande arrive
   if r.status == "attente" and not old and BF.IsOfficer() and r.who ~= BF.MyName() then
     BF.Print(("|cffffd100Nouvelle demande de retrait|r de %s : %s. |cffffd100/browz demandes|r pour répondre.")
-      :format(short(r.who), Req.ItemsText(r.items)))
+      :format(short(r.who), Req.Label(r)))
     if PlaySound and SOUNDKIT and SOUNDKIT.TELL_MESSAGE then PlaySound(SOUNDKIT.TELL_MESSAGE) end
     if RaidNotice_AddMessage and RaidWarningFrame then
       RaidNotice_AddMessage(RaidWarningFrame, "Browz : nouvelle demande de " .. short(r.who), ChatTypeInfo["GUILD"])
@@ -177,7 +187,7 @@ function Req.Receive(data, sender, relayed)
   -- demandeur : réponse d'un officier
   if old and r.who == BF.MyName() and old.status ~= r.status then
     local st = STATUS[r.status]
-    BF.Print(("Ta demande (%s) : %s%s|r%s"):format(Req.ItemsText(r.items), st[2], st[1],
+    BF.Print(("Ta demande (%s) : %s%s|r%s"):format(Req.Label(r), st[2], st[1],
       r.by and (" par " .. short(r.by)) or ""))
   end
 end
@@ -214,7 +224,12 @@ end
 local queue, running = {}, false
 local function pump()
   local job = table.remove(queue, 1)
-  if not job then running = false; return end
+  if not job then
+    running = false
+    local after = Req.onIdle; Req.onIdle = nil
+    if after then after() end       -- ex. : confirmation de la demande suivante, une fois ce retrait fini
+    return
+  end
   local ok, err = pcall(job)
   if not ok then BF.Print("|cffff5555Retrait interrompu :|r " .. tostring(err)) end
   C_Timer.After(0.4, pump)
@@ -250,10 +265,11 @@ local function pickStacks(stacks, need)
   return all, 0
 end
 
-function Req.Withdraw()
+-- only : { [id de demande] = true } pour ne retirer que ces demandes (nil = toutes celles que j'ai acceptées)
+function Req.Withdraw(only)
   if not BF.Bank.IsReady() or running then return end
   local needs = {}   -- [id] = quantité à retirer
-  local list = Req.List(function(r) return r.status == "acceptee" and r.by == BF.MyName() end)
+  local list = Req.List(function(r) return r.status == "acceptee" and r.by == BF.MyName() and (not only or only[r.id]) end)
   if #list == 0 then return end
   for _, r in ipairs(list) do for id, n in pairs(r.items) do needs[id] = (needs[id] or 0) + n end end
   local before = {}
@@ -375,6 +391,7 @@ function Req.Withdraw()
       BF.Print("|cff33ff33Va à la boîte aux lettres : le courrier sera pré-rempli, tu n'auras plus qu'à cliquer sur Envoyer !|r")
     end
     changed()
+    Req.onIdle = Req.AskWithdraw     -- puis on propose la demande suivante
   end)
 end
 
@@ -414,32 +431,44 @@ local function confirmFrame()
   confirm.text:SetPoint("TOPLEFT", 16, -32); confirm.text:SetPoint("TOPRIGHT", -16, -32)
   confirm.text:SetJustifyH("LEFT"); confirm.text:SetJustifyV("TOP"); confirm.text:SetSpacing(3)
   confirm.yes = mkButton(confirm, "Retirer", 120, function()
-    confirm:Hide(); Req.confirmed = true; Req.Withdraw()
+    confirm:Hide()
+    if confirm.rid then Req.WithdrawOne(confirm.rid) end
   end)
   confirm.yes:SetPoint("BOTTOMRIGHT", -14, 12)
   confirm.no = mkButton(confirm, "Plus tard", 100, function()
-    confirm:Hide(); BF.Print("Retrait reporté : bouton « Retirer maintenant » à côté du coffre quand tu veux.")
+    confirm:Hide()
+    if confirm.rid then Req.postponed[confirm.rid] = true end
+    BF.Print("Retrait reporté : bouton « Retirer » de la demande, dans le panneau à côté du coffre, quand tu veux.")
+    Req.AskWithdraw()      -- demande suivante
   end)
   confirm.no:SetPoint("RIGHT", confirm.yes, "LEFT", -8, 0)
   return confirm
 end
 
+-- Une confirmation par demande, l'une après l'autre (« Plus tard » passe à la suivante jusqu'à la prochaine ouverture)
+Req.postponed, Req.confirmedIds = {}, {}
+function Req.WithdrawOne(rid)
+  Req.confirmedIds[rid] = true
+  Req.Withdraw({ [rid] = true })
+end
 function Req.AskWithdraw()
   if not BF.Bank.IsReady() or running then return end
+  if confirm and confirm:IsShown() then return end
   local todo = Req.ToWithdraw()
-  if #todo == 0 then return end
-  local lines = {}
-  for i, t in ipairs(todo) do
-    if i > 6 then lines[#lines + 1] = ("|cff999999… et %d autre(s) demande(s)|r"):format(#todo - 6); break end
-    local why = t.r.why or ""
-    local craft, forWho = why:match("^Craft « (.-) » pour (.+)$")
-    local head = craft and ("Pour le craft « |cffffffff%s|r » de |cffffffff%s|r"):format(craft, forWho)
-      or ("Pour la demande de |cffffffff%s|r"):format(short(t.r.who))
-    lines[#lines + 1] = head .. " :\n    " .. Req.ItemsText(t.items)
-  end
+  local left = {}
+  for _, t in ipairs(todo) do if not Req.postponed[t.r.id] then left[#left + 1] = t end end
+  if #left == 0 then return end
+  local t = left[1]
+  local why = t.r.why or ""
+  local craft, forWho = why:match("^Craft « (.-) » pour (.+)$")
+  local head = craft and ("le craft « |cffffffff%s|r » de |cffffffff%s|r"):format(craft, forWho)
+    or ("la demande de |cffffffff%s|r"):format(short(t.r.who))
+  local name = Req.Title and Req.Title(t.r)
   local fr = confirmFrame()
-  fr.text:SetText("Veux-tu retirer du coffre :\n\n" .. table.concat(lines, "\n") ..
-    "\n\n|cff999999Les objets à prendre sont surlignés dans le coffre.|r")
+  fr.rid = t.r.id
+  fr.text:SetText(("Veux-tu retirer du coffre, pour %s%s :\n\n    %s%s\n\n|cff999999Les objets à prendre sont surlignés dans le coffre.|r")
+    :format(head, name and (" (« |cffffd100" .. name .. "|r »)") or "", Req.ItemsText(t.items),
+      #left > 1 and ("\n\n|cff999999Encore %d autre(s) demande(s) après celle-ci.|r"):format(#left - 1) or ""))
   fr:SetHeight(math.min(520, 90 + fr.text:GetStringHeight()))
   if not fr:IsShown() then BF.Win.Place(fr) end
   fr:Show()
@@ -447,14 +476,14 @@ end
 
 BF.Bank.OnLoaded(function()
   withdrawLog = {}
-  Req.confirmed = false
+  Req.postponed, Req.confirmedIds = {}, {}
   if BF.IsOfficer() then
     Req.ShowSide()
     C_Timer.After(0.5, Req.AskWithdraw)
   end
 end)
 BF.Bank.OnClosed(function()
-  Req.confirmed = false
+  Req.postponed, Req.confirmedIds = {}, {}
   if Req.side then Req.side:Hide() end
   if confirm then confirm:Hide() end
 end)
@@ -464,7 +493,7 @@ end)
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
 retry:SetScript("OnEvent", function()
-  if Req.withdrawWarning and Req.confirmed and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw() end
+  if Req.withdrawWarning and next(Req.confirmedIds) and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw(Req.confirmedIds) end
 end)
 
 -- Mettre des objets précis (quantités exactes) dans des cases d'envoi : courrier ou échange.
@@ -536,7 +565,7 @@ mf:SetScript("OnEvent", function(_, e)
       if MailFrameTab_OnClick then pcall(MailFrameTab_OnClick, nil, 2) end
       if SendMailNameEditBox then SendMailNameEditBox:SetText(short(r.who)) end
       if SendMailSubjectEditBox then SendMailSubjectEditBox:SetText("Browz Forever : ta demande") end
-      local body = "Demande : " .. Req.ItemsText(r.items):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+      local body = (r.title and ("« " .. r.title .. " »\n") or "") .. "Demande : " .. Req.ItemsText(r.items):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
       if r.why then body = body .. "\nExplication : " .. r.why end
       if SendMailBodyEditBox then SendMailBodyEditBox:SetText(body .. "\n\nBonne journée de la part de Browz Forever !") end
       fill(r.items, ATTACHMENTS_MAX_SEND or 12, function(i) ClickSendMailItemButton(i) end, function()
@@ -674,7 +703,7 @@ end
 local cart, cartOrder = {}, {}
 local CART_ROWS = 8
 local cw = CreateFrame("Frame", "BrowzForeverRequestCart", BF.MainFrame, "BasicFrameTemplateWithInset")
-cw:SetSize(380, 400)
+cw:SetSize(380, 446)
 cw:SetFrameStrata("DIALOG")
 BF.Win.Movable(cw, "requestCart", BF.Win.NextToMain); BF.Win.Side(cw)
 cw:Hide()
@@ -741,18 +770,25 @@ why:SetSize(342, 20); why:SetPoint("TOPLEFT", whyLabel, "BOTTOMLEFT", 6, -4); wh
 why:SetMaxLetters(150)
 why:SetScript("OnEscapePressed", why.ClearFocus)
 why:SetScript("OnEnterPressed", why.ClearFocus)
+local titleLabel = label(cw, "GameFontNormal"); titleLabel:SetPoint("TOPLEFT", why, "BOTTOMLEFT", -6, -10)
+titleLabel:SetText("Titre (facultatif, ex. « Matériaux pour mon arc »)")
+local titleBox = CreateFrame("EditBox", nil, cw, "InputBoxTemplate")
+titleBox:SetSize(342, 20); titleBox:SetPoint("TOPLEFT", titleLabel, "BOTTOMLEFT", 6, -4); titleBox:SetAutoFocus(false)
+titleBox:SetMaxLetters(60)
+titleBox:SetScript("OnEscapePressed", titleBox.ClearFocus)
+titleBox:SetScript("OnEnterPressed", titleBox.ClearFocus)
 local send = button(cw, "Envoyer la demande", 150, function()
   local items, any = {}, false
   for id, n in pairs(cart) do if n > 0 then items[id] = n; any = true end end
   if not any then BF.Print("Ajoute d'abord des objets (clic gauche sur un objet de la banque)."); return end
   local text = strtrim(why:GetText() or "")
   if text == "" then BF.Print("Écris une petite explication pour les officiers."); return end
-  Req.Create(items, text)
-  wipe(cart); wipe(cartOrder); why:SetText(""); why:ClearFocus()
+  Req.Create(items, text, strtrim(titleBox:GetText() or ""))
+  wipe(cart); wipe(cartOrder); why:SetText(""); why:ClearFocus(); titleBox:SetText(""); titleBox:ClearFocus()
   cw:Hide()
 end)
 send:SetPoint("BOTTOMRIGHT", -12, 12)
-local cancel = button(cw, "Annuler", 90, function() wipe(cart); wipe(cartOrder); why:SetText(""); cw:Hide() end)
+local cancel = button(cw, "Annuler", 90, function() wipe(cart); wipe(cartOrder); why:SetText(""); titleBox:SetText(""); cw:Hide() end)
 cancel:SetPoint("RIGHT", send, "LEFT", -6, 0)
 
 function Req.CartAdd(id, n)
@@ -873,6 +909,7 @@ function Req.ShowDetail(r)
   detail.title:SetText("Demande de " .. short(r.who))
   local when = date("%d/%m à %H:%M", r.t or 0)
   local lines = { "Demandée le " .. when, "Statut : " .. statusLine(r) }
+  if r.title then table.insert(lines, 1, "|cffffd100" .. r.title .. "|r") end
   if r.at and r.at > 0 and r.status ~= "attente" then lines[#lines + 1] = "Décision le " .. date("%d/%m à %H:%M", r.at) end
   detail.head:SetText(table.concat(lines, "\n"))
   local ids = {}
@@ -942,10 +979,10 @@ local function fillRow(row, r, mode)
   row:Show(); row.r = r
   local when = BF.Ago(r.t)
   if mode == "mine" or (mode == "hist" and r.who == BF.MyName()) then
-    row.top:SetText(Req.ItemsText(r.items))
+    row.top:SetText(Req.Label(r))
     row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  « " .. r.why .. " »") or ""))
   else
-    row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.ItemsText(r.items))
+    row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.Label(r))
     row.bottom:SetText(statusText(r) .. "  ·  " .. when .. (r.why and ("  ·  « " .. r.why .. " »") or ""))
   end
   row.b1:Hide(); row.b2:Hide(); row.act1, row.act2 = nil, nil
@@ -1028,7 +1065,10 @@ function Req.ShowSide()
       r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, 0.05)
       r.top = label(r); r.top:SetPoint("TOPLEFT", 6, -4); r.top:SetPoint("RIGHT", -6, 0)
       r.mid = label(r, "GameFontHighlightSmall"); r.mid:SetPoint("TOPLEFT", 6, -20); r.mid:SetPoint("RIGHT", -6, 0)
-      r.b1 = button(r, "Accepter", 80, function() if r.r then Req.Accept(r.r) end end); r.b1:SetPoint("BOTTOMRIGHT", -88, 4)
+      r.b1 = button(r, "Accepter", 80, function()
+        if not r.r then return end
+        if r.r.status == "attente" then Req.Accept(r.r) else Req.WithdrawOne(r.r.id) end   -- acceptée : « Retirer »
+      end); r.b1:SetPoint("BOTTOMRIGHT", -88, 4)
       r.b2 = button(r, "Refuser", 80, function()
         if not r.r then return end
         if r.r.status == "attente" then Req.Refuse(r.r) else Req.Cancel(r.r) end
@@ -1040,7 +1080,10 @@ function Req.ShowSide()
     end
     s.log = label(s, "GameFontHighlightSmall"); s.log:SetPoint("TOPLEFT", 16, -306); s.log:SetPoint("RIGHT", -16, 0)
     s.log:SetWordWrap(true); s.log:SetJustifyV("TOP"); s.log:SetHeight(85)
-    s.withdraw = button(s, "Retirer maintenant", 140, function() Req.confirmed = true; Req.Withdraw() end)
+    s.withdraw = button(s, "Tout retirer", 110, function()
+      for _, t in ipairs(Req.ToWithdraw()) do Req.confirmedIds[t.r.id] = true end
+      Req.Withdraw(Req.confirmedIds)
+    end)
     s.withdraw:SetPoint("BOTTOMRIGHT", -12, 10)
     s.hint = label(s, "GameFontNormalSmall"); s.hint:SetPoint("BOTTOMLEFT", 16, 12); s.hint:SetPoint("RIGHT", s.withdraw, "LEFT", -6, 0)
     s.hint:SetWordWrap(true)
@@ -1056,6 +1099,8 @@ function Req.RefreshSide()
   local s = Req.side
   local open = Req.List(function(r) return r.status == "attente" or mineToDeliver(r) end)
   sideOff = math.max(0, math.min(sideOff, #open - #sideRows))
+  local toTake = {}       -- demandes acceptées par moi dont il reste des objets à prendre au coffre
+  for _, t in ipairs(Req.ToWithdraw()) do toTake[t.r.id] = true end
   if not s.wheel then       -- molette sur le panneau : plus de 5 demandes
     s.wheel = true
     s:EnableMouseWheel(true)
@@ -1067,10 +1112,12 @@ function Req.RefreshSide()
     local r = open[i + sideOff]
     row.r = r
     if r then
-      row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.ItemsText(r.items))
+      row.top:SetText("|cffffffff" .. short(r.who) .. "|r : " .. Req.Label(r))
       row.mid:SetText(r.why and ("« " .. r.why .. " »") or "")
       local pending = r.status == "attente"
-      row.b1:SetShown(pending); row.b2:SetShown(pending)
+      local take = not pending and toTake[r.id] and BF.Bank.IsReady()
+      row.b1:SetText(pending and "Accepter" or "Retirer")
+      row.b1:SetShown(pending or take); row.b2:SetShown(pending)
       if not pending then          -- acceptée : on peut encore l'annuler en cas d'erreur
         row.b2:SetText("Annuler"); row.b2:Show()
       else row.b2:SetText("Refuser") end
@@ -1193,7 +1240,7 @@ local function showPopup()
     local r = waitingMine[i]
     row.r = r
     if r then
-      row.top:SetText(("|cffffffff%s|r : %s"):format(short(r.who), Req.ItemsText(r.items)))
+      row.top:SetText(("|cffffffff%s|r : %s"):format(short(r.who), Req.Label(r)))
       row.bottom:SetText(r.why and ("« " .. r.why .. " »") or "")
       row:Show()
     else row:Hide() end
