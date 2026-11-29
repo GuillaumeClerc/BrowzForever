@@ -6,6 +6,12 @@ if not (Ord and Req and Craft) then return end
 
 local function me() return BF.MyName() end
 local function short(name) return (tostring(name or "?"):gsub("%-.*$", "")) end
+-- commandes dont le suivi des composants est coupé (case décochée dans la fenêtre Suivi)
+local function untracked()
+  BrowzForeverDB.ui.untracked = BrowzForeverDB.ui.untracked or {}
+  return BrowzForeverDB.ui.untracked
+end
+local function tracked(o) return not untracked()[o.id] end
 local function bags(id) return (C_Item.GetItemCount and C_Item.GetItemCount(id, false)) or 0 end
 local function itemName(id)
   local n = C_Item.GetItemInfo(id)
@@ -29,7 +35,7 @@ function BF.ToTake()
   for id, n in pairs(total) do need[id] = n end
   local want, bank = {}, {}
   for _, o in ipairs(myCrafts()) do
-    if o.status == "prise" and Ord.Remaining(o) > 0 then
+    if o.status == "prise" and Ord.Remaining(o) > 0 and tracked(o) then
       for _, c in ipairs(Ord.Components(o)) do want[c.id] = (want[c.id] or 0) + c.n; bank[c.id] = c.bank end
     end
   end
@@ -110,11 +116,26 @@ for i = 1, ROWS do
   local r = CreateFrame("Button", nil, tw)
   r:SetSize(400, ROW_H); r:SetPoint("TOPLEFT", 14, -46 - (i - 1) * ROW_H)
   r.icon = Craft.ItemButton(r, 18); r.icon:SetPoint("LEFT", 14, 0)
+  -- case « suivre » sur la ligne de la commande : décochée = composants masqués et plus surlignés au coffre
+  r.check = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"); r.check:SetSize(20, 20); r.check:SetPoint("LEFT", -2, 0)
+  r.check:SetScript("OnClick", function(self)
+    local o = self:GetParent().order
+    if not o then return end
+    untracked()[o.id] = (not self:GetChecked()) or nil
+    BF.RefreshTracker(); later()
+  end)
+  r.check:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("Suivre les composants de cette commande")
+    GameTooltip:AddLine("Décoché : composants masqués ici et plus surlignés au coffre.", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  r.check:SetScript("OnLeave", GameTooltip_Hide)
   r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   r.text:SetPoint("LEFT", r.icon, "RIGHT", 6, 0); r.text:SetWidth(220); r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
   r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.right:SetPoint("RIGHT", -4, 0)
   r.head = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  r.head:SetPoint("LEFT", 0, 0); r.head:SetPoint("RIGHT", -4, 0); r.head:SetJustifyH("LEFT"); r.head:SetWordWrap(false)
+  r.head:SetPoint("LEFT", 20, 0); r.head:SetPoint("RIGHT", -4, 0); r.head:SetJustifyH("LEFT"); r.head:SetWordWrap(false)
   r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
   r:SetScript("OnClick", function(self) if self.order and Ord.OpenView then Ord.OpenView(self.order) end end)
   rows[i] = r
@@ -128,7 +149,10 @@ local function build()
       and (o.status == "ouverte" or o.status == "validation" or o.status == "proposee" or o.status == "prise")
   end)
   local function add(o, role)
-    lines[#lines + 1] = { order = o, head = ("%s |cff999999— %s · %s|r"):format(Ord.Name(o), role, Ord.StatusText(o)) }
+    local on = tracked(o)
+    lines[#lines + 1] = { order = o, on = on,
+      head = (on and "%s |cff999999— %s · %s|r" or "|cff777777%s — %s · masquée|r"):format(Ord.Name(o), role, on and Ord.StatusText(o) or "") }
+    if not on then return end
     local comps = Ord.Components(o)
     if #comps == 0 then lines[#lines + 1] = { order = o, text = "|cff999999composants inconnus|r" } end
     for _, c in ipairs(comps) do
@@ -152,9 +176,10 @@ function BF.RefreshTracker()
     r.order = l and l.order
     if not l then r:Hide()
     elseif l.head then
-      r.icon:Hide(); r.text:SetText(""); r.right:SetText(""); r.head:SetText(l.head); r:Show()
+      r.icon:Hide(); r.text:SetText(""); r.right:SetText(""); r.head:SetText(l.head)
+      r.check:SetChecked(l.on); r.check:Show(); r:Show()
     else
-      r.head:SetText("")
+      r.head:SetText(""); r.check:Hide()
       if l.id then r.icon:SetItem(l.id); r.icon:Show() else r.icon:Hide() end
       r.text:SetText(l.text or ""); r.right:SetText(l.right or ""); r:Show()
     end
