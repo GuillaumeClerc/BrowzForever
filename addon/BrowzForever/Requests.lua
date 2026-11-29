@@ -32,6 +32,20 @@ local function itemName(id)
   local it = BF.Bank.Remember(id)
   return (it and it.n) or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("Objet #" .. id)
 end
+-- Le jeu ne passe à la ligne qu'aux espaces : un « mot » très long (ex. « aaaa… ») est coupé tous les 30 caractères
+local function breakLong(text, n)
+  n = n or 30
+  return (tostring(text or ""):gsub("%S+", function(word)
+    local out, count = {}, 0
+    for ch in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+      out[#out + 1] = ch; count = count + 1
+      if count % n == 0 then out[#out + 1] = "\n" end
+    end
+    return table.concat(out)
+  end))
+end
+Req.BreakLong = breakLong
+
 local function itemLabel(id, n)
   local q = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
   local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
@@ -1109,7 +1123,7 @@ function showDetail(r, refreshOnly)
       row:Show()
     else row:Hide() end
   end
-  detail.why:SetText("|cffffd100Explication :|r " .. (r.why or "—"))
+  detail.why:SetText("|cffffd100Explication :|r " .. breakLong(r.why or "—"))
   local canDecide = BF.IsOfficer() and r.status == "attente"
   detail.b1:SetShown(canDecide); detail.b2:SetShown(canDecide)
   if not detail.cancel then
@@ -1147,7 +1161,7 @@ local function makeList(parent, n, withButtons)
       if self.r and self.r.why then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.r.title or "Demande", 1, 0.82, 0)
-        GameTooltip:AddLine(self.r.why, 1, 1, 1, true)
+        GameTooltip:AddLine(breakLong(self.r.why), 1, 1, 1, true)
         GameTooltip:AddLine("Clic : détail de la demande", 0.6, 0.8, 1)
         GameTooltip:Show()
       end
