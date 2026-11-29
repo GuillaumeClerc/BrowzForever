@@ -416,12 +416,12 @@ end
 -- Les demandes que j'ai acceptées suivent mes sacs :
 --  * « Acceptée » et tous les objets déjà dans mes sacs → « Prête à envoyer » (rien à retirer du coffre) ;
 --  * « Prête à envoyer » mais les objets ne sont plus tous dans mes sacs (reposés au coffre, vendus, détruits…) →
---    de nouveau « Acceptée » : le bouton Retirer revient et seul ce qui manque sera repris. Ce sens-là n'est vérifié
---    que coffre ouvert (l'envoi du courrier vide aussi les sacs, juste avant que la demande passe « Livrée »).
+--    de nouveau « Acceptée » : le bouton Retirer revient et seul ce qui manque sera repris.
+-- Pas pendant un courrier ou un échange : les objets quittent les sacs juste avant que la demande passe « Livrée ».
 -- Les sacs servent d'abord aux demandes déjà prêtes, puis aux autres, dans l'ordre de la liste.
 function Req.SyncWithBags()
-  if running or not BF.IsOfficer() then return end
-  local atBank, me = BF.Bank.IsReady(), BF.MyName()
+  if running or Req.handing or not BF.IsOfficer() then return end
+  local me = BF.MyName()
   local inBags = {}
   local function covers(r)
     local ok = true
@@ -432,10 +432,13 @@ function Req.SyncWithBags()
     return ok
   end
   local function take(r) for id, n in pairs(r.items) do inBags[id] = math.max(0, inBags[id] - n) end end
-  local mine = function(x) return x.by == me and x.who ~= me end
+  local mine = function(x) return x.by == me end
   for _, r in ipairs(Req.List(function(x) return x.status == "retiree" and mine(x) end)) do
-    if covers(r) then take(r)
-    elseif atBank then
+    if covers(r) then
+      take(r)
+      -- ma propre demande : pas de courrier à soi-même, elle est livrée dès que les objets sont dans mes sacs
+      if r.who == me then Req.Delivered(r, "objets dans tes sacs") end
+    else
       update(r, "acceptee")
       BF.Print(("Demande de %s : les objets ne sont plus tous dans tes sacs, elle est de nouveau à retirer.")
         :format(short(r.who)))
@@ -444,9 +447,12 @@ function Req.SyncWithBags()
   for _, r in ipairs(Req.List(function(x) return x.status == "acceptee" and mine(x) end)) do
     if covers(r) then
       take(r)
-      update(r, "retiree")
-      BF.Print(("Demande de %s : tout est déjà dans tes sacs, elle est prête à envoyer.")
-        :format(short(r.who)))
+      if r.who == me then Req.Delivered(r, "objets déjà dans tes sacs")
+      else
+        update(r, "retiree")
+        BF.Print(("Demande de %s : tout est déjà dans tes sacs, elle est prête à envoyer.")
+          :format(short(r.who)))
+      end
     end
   end
 end
@@ -533,7 +539,11 @@ end)
 -- ouvert et que le retrait a été confirmé
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
-retry:SetScript("OnEvent", function()
+for _, e in ipairs({ "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED" }) do retry:RegisterEvent(e) end
+retry:SetScript("OnEvent", function(_, e)
+  -- boîte aux lettres ou échange ouverts : on ne touche pas aux statuts (voir Req.SyncWithBags)
+  if e == "MAIL_SHOW" or e == "TRADE_SHOW" then Req.handing = true; return end
+  if e == "MAIL_CLOSED" or e == "TRADE_CLOSED" then Req.handing = false end
   Req.SyncWithBags()
   if Req.withdrawWarning and next(Req.confirmedIds) and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw(Req.confirmedIds) end
 end)
@@ -744,7 +754,9 @@ end
 -- Fenêtre « Nouvelle demande », à droite de la fenêtre principale ------------------------------------
 local cart, cartOrder = {}, {}
 local CART_ROWS = 8
-local cw = CreateFrame("Frame", "BrowzForeverRequestCart", BF.MainFrame, "BasicFrameTemplateWithInset")
+-- enfant de UIParent (pas de la fenêtre principale) : sinon elle suit son plan et ne peut plus passer devant/derrière
+local cw = CreateFrame("Frame", "BrowzForeverRequestCart", UIParent, "BasicFrameTemplateWithInset")
+BF.MainFrame:HookScript("OnHide", function() cw:Hide() end)
 cw:SetSize(380, 446)
 cw:SetFrameStrata("DIALOG")
 BF.Win.Movable(cw, "requestCart", BF.Win.NextToMain); BF.Win.Side(cw)
@@ -997,8 +1009,9 @@ local function makeList(parent, n, withButtons)
   local sb = CreateFrame("Slider", nil, parent, "UIPanelScrollBarTemplate")
   sb:SetPoint("TOPLEFT", rows[1], "TOPRIGHT", 6, -16)
   sb:SetPoint("BOTTOMLEFT", rows[n], "BOTTOMRIGHT", 6, 16)
-  sb:SetMinMaxValues(0, 0); sb:SetValueStep(1); sb:SetObeyStepOnDrag(true); sb:SetValue(0)
+  -- notre propre réaction AVANT toute valeur : celle du modèle cherche un cadre de défilement (absent ici) → erreur
   sb:SetScript("OnValueChanged", function() if Req.Refresh then Req.Refresh() end end)
+  sb:SetMinMaxValues(0, 0); sb:SetValueStep(1); sb:SetObeyStepOnDrag(true); sb:SetValue(0)
   parent:EnableMouseWheel(true)
   parent:SetScript("OnMouseWheel", function(_, d) sb:SetValue(sb:GetValue() - d) end)
   rows.scroll = sb

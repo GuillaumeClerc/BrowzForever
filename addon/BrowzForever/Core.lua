@@ -162,16 +162,35 @@ function BF.Win.Place(frame)
   elseif frame.bfWinPlace then frame.bfWinPlace(frame)
   else BF.Win.Center(frame) end
 end
--- Superposition : toutes les fenêtres de l'addon sont au même plan et « de premier niveau » : WoW fait passer
--- entièrement devant (avec tout son contenu) celle qu'on ouvre ou sur laquelle on clique.
-function BF.Win.Raise(frame) frame:Raise() end
+-- Superposition. Sur ce client, changer le niveau d'une fenêtre (Raise, SetFrameLevel) ne déplace PAS ses boutons et
+-- champs : ils passent derrière son fond et ne répondent plus. On change donc seulement le PLAN (strata), qui, lui,
+-- suit tout le contenu : la fenêtre active est au plan « DIALOG », toutes les autres au plan « HIGH ».
+local windows, active = {}, nil
+function BF.Win.Raise(frame)
+  if active == frame then return end
+  if active then active:SetFrameStrata("HIGH") end
+  frame:SetFrameStrata("DIALOG")
+  active = frame
+end
 function BF.Win.Stack(frame)
   if frame.bfStacked then return end
   frame.bfStacked = true
   frame:SetFrameStrata("HIGH")
-  frame:SetToplevel(true)
-  frame:HookScript("OnShow", function(self) self:Raise() end)
+  windows[#windows + 1] = frame
+  frame:HookScript("OnShow", BF.Win.Raise)
+  frame:HookScript("OnHide", function(self) if active == self then active = nil end end)
 end
+-- un clic n'importe où dans une fenêtre (même sur un bouton) la rend active
+local clicks = CreateFrame("Frame")
+clicks:RegisterEvent("GLOBAL_MOUSE_DOWN")
+clicks:SetScript("OnEvent", function()
+  if active and active:IsVisible() and active:IsMouseOver() then return end   -- déjà devant
+  local best
+  for _, w in ipairs(windows) do
+    if w:IsVisible() and w:IsMouseOver() and (not best or w:GetFrameLevel() > best:GetFrameLevel()) then best = w end
+  end
+  if best then BF.Win.Raise(best) end
+end)
 -- ancien groupe exclusif : les fenêtres peuvent maintenant rester ouvertes ensemble (elles se déplacent)
 function BF.Win.Side() end
 -- à droite de la fenêtre principale si elle est ouverte, sinon au milieu de l'écran de jeu

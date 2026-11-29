@@ -705,6 +705,7 @@ end
 local scroll = CreateFrame("Slider", nil, view, "UIPanelScrollBarTemplate")
 scroll:SetPoint("TOPLEFT", rows[1], "TOPRIGHT", 4, -16)
 scroll:SetPoint("BOTTOMLEFT", rows[ROWS], "BOTTOMRIGHT", 4, 16)
+scroll:SetScript("OnValueChanged", function() end)   -- remplacée plus bas ; celle du modèle provoque une erreur
 scroll:SetMinMaxValues(0, 0); scroll:SetValueStep(1); scroll:SetObeyStepOnDrag(true); scroll:SetValue(0)
 
 -- Détail à droite : icône de l'objet (infobulle), artisans, composants en icônes

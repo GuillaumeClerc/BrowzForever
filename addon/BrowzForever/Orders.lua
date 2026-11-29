@@ -394,7 +394,8 @@ local function showPiece()
   nw.piece = slot and (slot .. ":" .. ((p and p.item) or "")) or nil
 end
 
-local picker = CreateFrame("Frame", "BrowzForeverPiecePicker", nw, "BackdropTemplate")
+local picker = CreateFrame("Frame", "BrowzForeverPiecePicker", UIParent, "BackdropTemplate")
+nw:HookScript("OnHide", function() picker:Hide() end)
 picker:SetFrameStrata("FULLSCREEN_DIALOG"); picker:Hide(); picker:EnableMouse(true)
 picker:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
                      tile = true, tileSize = 16, edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
@@ -862,6 +863,7 @@ end
 local scroll = CreateFrame("Slider", nil, view, "UIPanelScrollBarTemplate")
 scroll:SetPoint("TOPLEFT", rows[1], "TOPRIGHT", 4, -16)
 scroll:SetPoint("BOTTOMLEFT", rows[ROWS], "BOTTOMRIGHT", 4, 16)
+scroll:SetScript("OnValueChanged", function() end)   -- remplacée plus bas ; celle du modèle provoque une erreur
 scroll:SetMinMaxValues(0, 0); scroll:SetValueStep(1); scroll:SetObeyStepOnDrag(true); scroll:SetValue(0)
 
 local DX = LIST_W + 48
