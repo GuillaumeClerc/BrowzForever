@@ -1032,11 +1032,12 @@ local function statusLine(r)
 end
 local showDetail
 -- un clic sur une demande ouvre son détail ; une erreur éventuelle est affichée dans le chat (pas d'échec silencieux)
-function Req.ShowDetail(r)
-  local ok, err = pcall(showDetail, r)
+-- refreshOnly : contenu seulement (défilement, mise à jour), sans replacer ni ramener la fenêtre devant
+function Req.ShowDetail(r, refreshOnly)
+  local ok, err = pcall(showDetail, r, refreshOnly)
   if not ok then BF.Print("|cffff5555Détail de la demande impossible :|r " .. tostring(err)) end
 end
-function showDetail(r)
+function showDetail(r, refreshOnly)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
     detail:SetSize(360, 440); detail:SetFrameStrata("DIALOG")
@@ -1048,7 +1049,7 @@ function showDetail(r)
     detail.rows = {}
     for i = 1, 8 do
       local row = CreateFrame("Frame", nil, detail)
-      row:SetSize(328, 28); row:SetPoint("TOPLEFT", 16, -96 - (i - 1) * 30); row:EnableMouse(true)
+      row:SetSize(306, 28); row:SetPoint("TOPLEFT", 16, -96 - (i - 1) * 30); row:EnableMouse(true)
       -- icône : infobulle au survol, Maj+clic = lien dans le chat
       row.icon = BF.Craft.ItemButton(row, 26); row.icon:SetPoint("LEFT")
       row.text = label(row); row.text:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 0); row.text:SetPoint("RIGHT")
@@ -1057,13 +1058,29 @@ function showDetail(r)
       detail.rows[i] = row
     end
     detail.more = label(detail, "GameFontDisableSmall"); detail.more:SetPoint("TOPLEFT", 16, -96 - 8 * 30)
+    -- plus de 8 objets : molette ou barre à droite
+    detail.off = 0
+    detail.bar = CreateFrame("Slider", nil, detail, "UIPanelScrollBarTemplate")
+    detail.bar:SetScript("OnValueChanged", function() end)    -- AVANT toute valeur (celle du modèle provoque une erreur)
+    detail.bar:SetPoint("TOPLEFT", detail, "TOPLEFT", 328, -96 - 16)
+    detail.bar:SetPoint("BOTTOMLEFT", detail, "TOPLEFT", 328, -96 - 8 * 30 + 18)
+    detail.bar:SetMinMaxValues(0, 0); detail.bar:SetValueStep(1); detail.bar:SetObeyStepOnDrag(true); detail.bar:SetValue(0)
+    detail.bar:SetScript("OnValueChanged", function(_, v)
+      v = math.floor(v + 0.5)
+      if v ~= detail.off and detail.r then detail.off = v; Req.ShowDetail(detail.r, true) end
+    end)
+    detail:EnableMouseWheel(true)
+    detail:SetScript("OnMouseWheel", function(_, d)
+      if detail.r then detail.off = detail.off - d; Req.ShowDetail(detail.r, true) end
+    end)
     detail.why = label(detail); detail.why:SetPoint("TOPLEFT", 16, -352); detail.why:SetPoint("RIGHT", -16, 0)
     detail.why:SetWordWrap(true)
     detail.b1 = button(detail, "Accepter", 100, function() if detail.r then Req.Accept(detail.r) end end)
     detail.b2 = button(detail, "Refuser", 100, function() if detail.r then Req.Refuse(detail.r) end end)
     detail.b2:SetPoint("BOTTOMRIGHT", -12, 12); detail.b1:SetPoint("RIGHT", detail.b2, "LEFT", -6, 0)
-    Req.OnChange(function() if detail:IsShown() and detail.r then Req.ShowDetail(db()[detail.r.id] or detail.r) end end)
+    Req.OnChange(function() if detail:IsShown() and detail.r then Req.ShowDetail(db()[detail.r.id] or detail.r, true) end end)
   end
+  if not detail.r or detail.r.id ~= r.id then detail.off = 0 end    -- autre demande : retour en haut de la liste
   detail.r = r
   detail.title:SetText("Demande de " .. short(r.who))
   local when = date("%d/%m à %H:%M", r.t or 0)
@@ -1074,9 +1091,14 @@ function showDetail(r)
   local ids = {}
   for id in pairs(r.items) do ids[#ids + 1] = id end
   table.sort(ids, function(a, b) return itemName(a) < itemName(b) end)
-  detail.more:SetText(#ids > #detail.rows and ("… et %d autre(s) objet(s)"):format(#ids - #detail.rows) or "")
+  local maxOff = math.max(0, #ids - #detail.rows)
+  detail.off = math.max(0, math.min(detail.off, maxOff))
+  detail.bar:SetShown(maxOff > 0); detail.bar:SetMinMaxValues(0, maxOff)
+  if math.floor(detail.bar:GetValue() + 0.5) ~= detail.off then detail.bar:SetValue(detail.off) end
+  detail.more:SetText(maxOff > 0 and ("Objets %d à %d sur %d — molette pour faire défiler")
+    :format(detail.off + 1, math.min(#ids, detail.off + #detail.rows), #ids) or "")
   for i, row in ipairs(detail.rows) do
-    local id = ids[i]
+    local id = ids[i + detail.off]
     row.id = id
     if id then
       row.icon:SetItem(id, r.items[id])
@@ -1093,6 +1115,7 @@ function showDetail(r)
     detail.cancel:SetPoint("BOTTOMLEFT", 12, 12)
   end
   detail.cancel:SetShown(Req.CanCancel(r) and not canDecide)
+  if refreshOnly then return end
   -- toujours replacée à l'ouverture (collée à droite de la fenêtre principale, ou là où le joueur l'a déplacée)
   BF.Win.Place(detail)
   detail:SetAlpha(1); detail:SetScale(1)
@@ -1101,7 +1124,7 @@ function showDetail(r)
   local l, t = detail:GetLeft(), detail:GetTop()
   if not l or not t or l < 0 or t > UIParent:GetTop() + 5 or l > UIParent:GetRight() - 50 or t < 50 then
     detail:ClearAllPoints(); detail:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
-  end   -- déjà ouverte derrière une autre fenêtre : elle repasse devant
+  end
 end
 
 local function makeList(parent, n, withButtons)
