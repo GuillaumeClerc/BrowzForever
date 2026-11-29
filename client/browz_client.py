@@ -115,31 +115,54 @@ def open_settings():
         log("Impossible d'ouvrir les réglages (%s)." % e)
 
 
-def companion_shortcut():
-    """Raccourci « Browz Forever Companion » sur le bureau (remplace l'ancien « Browz Forever - reglages »)."""
+def companion_shortcut(exe_path=None, startup=False):
+    """Raccourci « Browz Forever Companion » sur le bureau (remplace l'ancien « Browz Forever - reglages ») et, à
+    l'installation, raccourci de démarrage de Windows pour que le client se lance tout seul."""
     import shutil
     import subprocess
-    exe = sys.executable.replace("'", "''")
+    exe_path = exe_path or sys.executable
+    here = os.path.dirname(exe_path)
+    q = lambda x: x.replace("'", "''")
     # icône posée à côté de l'exe : un raccourci qui pointe vers un .ico s'affiche tout de suite (avec l'exe,
     # Windows garde souvent l'ancienne icône en cache)
-    ico = os.path.join(HERE, "browz.ico")
+    ico = os.path.join(here, "browz.ico")
     try:
         shutil.copyfile(os.path.join(RES_DIR, "browz.ico"), ico)
     except OSError:
-        ico = sys.executable
-    icon = (ico if ico.endswith(".ico") else ico + ",0").replace("'", "''")
+        ico = exe_path
+    icon = ico if ico.endswith(".ico") else ico + ",0"
     ps = ("$d=[Environment]::GetFolderPath('Desktop'); "
           "Get-ChildItem -LiteralPath $d -Filter 'Browz Forever - r*glages.lnk' | Remove-Item -ErrorAction SilentlyContinue; "
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Browz Forever Companion.lnk')); "
           "$s.TargetPath='%s'; $s.Arguments='--config'; $s.WorkingDirectory='%s'; $s.IconLocation='%s'; "
           "$s.Description='Browz Forever Companion : réglages et état du client'; $s.Save(); "
-          "Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue"
-          % (exe, HERE.replace("'", "''"), icon))
+          % (q(exe_path), q(here), q(icon)))
+    if startup:
+        ps += ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Startup')"
+               "+'\\Browz Forever.lnk'); $s.TargetPath='%s'; $s.WorkingDirectory='%s'; "
+               "$s.Description='Browz Forever Companion - client pont'; $s.Save(); " % (q(exe_path), q(here)))
+    ps += "Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue"
     try:
         subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        log("Raccourci du bureau impossible (%s)." % e)
+        log("Raccourcis impossibles (%s)." % e)
+
+
+def self_install(inst):
+    """Premier lancement de l'exe téléchargé (pas encore installé) : il se copie dans %LOCALAPPDATA%\\BrowzForever\\Client,
+    crée les raccourcis (bureau + démarrage de Windows) et ouvre la fenêtre Companion. Plus besoin d'Installer.bat."""
+    import shutil
+    import subprocess
+    dest = os.path.dirname(inst)
+    os.makedirs(dest, exist_ok=True)
+    shutil.copyfile(sys.executable, inst)
+    for name in ("config.json", "etat.json"):      # réglages déjà faits à côté de l'exe téléchargé : on les garde
+        src = os.path.join(HERE, name)
+        if os.path.exists(src) and not os.path.exists(os.path.join(dest, name)):
+            shutil.copyfile(src, os.path.join(dest, name))
+    companion_shortcut(inst, startup=True)
+    subprocess.Popen([inst, "--config"], cwd=dest, close_fds=True, env=fresh_env())
 
 
 def load_config():
@@ -1255,10 +1278,23 @@ def main():
     # un exe lancé ailleurs que dans le dossier d'installation (téléchargements, dossier de fabrication…) avait ses
     # propres réglages et remplaçait le vrai client : on lance plutôt le client installé
     inst = installed_exe()
-    if FROZEN and inst and os.path.exists(inst) and "--ici" not in sys.argv and \
+    if FROZEN and inst and "--ici" not in sys.argv and \
             os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(os.path.abspath(inst)):
+        if not os.path.exists(inst):     # exe téléchargé lancé pour la première fois : il s'installe
+            try:
+                self_install(inst)
+            except OSError as e:
+                log("Installation impossible (%s)." % e)
+                try:
+                    import ctypes
+                    ctypes.windll.user32.MessageBoxW(None, "Installation impossible : %s" % e, APP_NAME, 0x10)
+                except Exception:
+                    pass
+            return
         import subprocess
-        subprocess.Popen([inst, *sys.argv[1:]], cwd=os.path.dirname(inst), close_fds=True, env=fresh_env())
+        # exe téléchargé relancé à la main : on ouvre la fenêtre Companion du client installé
+        subprocess.Popen([inst, *(sys.argv[1:] or ["--config"])], cwd=os.path.dirname(inst), close_fds=True,
+                         env=fresh_env())
         return
     if "--config" in sys.argv:
         # raccourci du bureau : ce processus est la fenêtre ; c'est elle qui démarre le client s'il ne tourne pas
