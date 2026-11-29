@@ -46,6 +46,14 @@ end
 
 function BF.QueueSize() return #queue end
 
+-- Traite un message comme s'il venait d'un autre membre (copies du bot lues dans la boîte de réception)
+function BF.Dispatch(kind, data, sender)
+  for _, fn in ipairs(handlers[kind] or {}) do
+    local ok, err = pcall(fn, data, sender)
+    if not ok then BF.Debug("Erreur message " .. kind .. " : " .. tostring(err)) end
+  end
+end
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("CHAT_MSG_ADDON")
 f:SetScript("OnEvent", function(_, _, prefix, msg, _, sender)

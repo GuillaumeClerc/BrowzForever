@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 18                             # à publier sur GitHub avec l'étiquette « client-v18 »
+CLIENT_VERSION = 19                             # à publier sur GitHub avec l'étiquette « client-v19 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -1187,7 +1187,7 @@ def outbox_events(db):
 # Le bot ne peut pas parler au jeu. Le client écrit les demandes Discord dans un fichier Lua de l'addon
 # (Inbox.lua), que le jeu lit à la connexion ou au /reload ; l'addon les propose ensuite au joueur concerné.
 def lua_str(v):
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\t", "\\t") + '"'
 
 
 def write_inbox(wow, inbox, state):
@@ -1203,12 +1203,15 @@ def write_inbox(wow, inbox, state):
              % (lua_str(d["id"]), lua_str(d.get("status", "")), lua_str(d.get("by") or ""), int(d.get("at") or 0))
              for d in decisions if d.get("id")]
     orows = ["    %s," % lua_str(o) for o in (inbox.get("orders") or []) if isinstance(o, str)]
-    body = "\n".join(rows) + "\n--\n" + "\n".join(drows) + "\n--\n" + "\n".join(orows)
+    # tout ce que le bot connaît (demandes, commandes, recettes, photo de la banque) : le jeu garde le plus récent,
+    # donc un membre seul en jeu est à jour dès sa connexion
+    rrows = ["    %s," % lua_str(x) for x in (inbox.get("relay") or []) if isinstance(x, str) and "\t" in x]
+    body = "\n".join(rows) + "\n--\n" + "\n".join(drows) + "\n--\n" + "\n".join(orows) + "\n--\n" + "\n".join(rrows)
     text = ("-- Écrit par le client Browz Forever (pont) : demandes, décisions et commandes faites sur Discord. "
             "Ne pas modifier.\n"
             "BrowzForeverInbox = {\n  t = %d,\n  client = %d,\n  requests = {\n%s\n  },\n  decisions = {\n%s\n  },\n"
-            "  orders = {\n%s\n  },\n}\n"
-            % (int(time.time()), CLIENT_VERSION, "\n".join(rows), "\n".join(drows), "\n".join(orows)))
+            "  orders = {\n%s\n  },\n  relay = {\n%s\n  },\n}\n"
+            % (int(time.time()), CLIENT_VERSION, "\n".join(rows), "\n".join(drows), "\n".join(orows), "\n".join(rrows)))
     folder = os.path.join(wow, "Interface", "AddOns", "BrowzForever_Inbox")
     path = os.path.join(folder, "Inbox.lua")
     # réécrit si le contenu change, si le fichier a été remplacé (mise à jour de l'addon), et au moins toutes les
