@@ -1040,7 +1040,7 @@ end
 function showDetail(r, refreshOnly)
   if not detail then
     detail = CreateFrame("Frame", "BrowzForeverRequestDetail", UIParent, "BasicFrameTemplateWithInset")
-    detail:SetSize(360, 440); detail:SetFrameStrata("DIALOG")
+    detail:SetSize(360, 470); detail:SetFrameStrata("DIALOG")
     -- collée à droite de la fenêtre principale, comme les autres (nouvelle clé : l'ancienne position pouvait être hors écran)
     BF.Win.Movable(detail, "requestDetail2", BF.Win.NextToMain)
     detail.title = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); detail.title:SetPoint("TOP", 0, -5)
@@ -1073,8 +1073,10 @@ function showDetail(r, refreshOnly)
     detail:SetScript("OnMouseWheel", function(_, d)
       if detail.r then detail.off = detail.off - d; Req.ShowDetail(detail.r, true) end
     end)
+    -- explication complète (jusqu'à 150 caractères) : plusieurs lignes, place réservée au-dessus des boutons
     detail.why = label(detail); detail.why:SetPoint("TOPLEFT", 16, -352); detail.why:SetPoint("RIGHT", -16, 0)
-    detail.why:SetWordWrap(true)
+    detail.why:SetWordWrap(true); detail.why:SetJustifyV("TOP"); detail.why:SetHeight(76)
+    if detail.why.SetMaxLines then detail.why:SetMaxLines(6) end
     detail.b1 = button(detail, "Accepter", 100, function() if detail.r then Req.Accept(detail.r) end end)
     detail.b2 = button(detail, "Refuser", 100, function() if detail.r then Req.Refuse(detail.r) end end)
     detail.b2:SetPoint("BOTTOMRIGHT", -12, 12); detail.b1:SetPoint("RIGHT", detail.b2, "LEFT", -6, 0)
@@ -1139,8 +1141,18 @@ local function makeList(parent, n, withButtons)
     r.b2 = button(r, "", 88, function() if r.act2 then r.act2() end end); r.b2:SetPoint("RIGHT", -4, 0)
     r:EnableMouse(true)
     r:SetScript("OnMouseUp", function(self) if self.r then Req.ShowDetail(self.r) end end)
-    r:SetScript("OnEnter", function(self) self.bg:SetColorTexture(1, 1, 1, 0.12) end)
-    r:SetScript("OnLeave", function(self) self.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0.06) end)
+    r:SetScript("OnEnter", function(self)
+      self.bg:SetColorTexture(1, 1, 1, 0.12)
+      -- l'explication est coupée dans la liste : en entier dans l'infobulle
+      if self.r and self.r.why then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.r.title or "Demande", 1, 0.82, 0)
+        GameTooltip:AddLine(self.r.why, 1, 1, 1, true)
+        GameTooltip:AddLine("Clic : détail de la demande", 0.6, 0.8, 1)
+        GameTooltip:Show()
+      end
+    end)
+    r:SetScript("OnLeave", function(self) self.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.03 or 0.06); GameTooltip_Hide() end)
     rows[i] = r
   end
   -- défilement : molette sur la liste, ou la barre à droite (plus de 6 demandes)
