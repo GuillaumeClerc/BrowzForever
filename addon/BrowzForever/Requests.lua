@@ -120,6 +120,7 @@ end
 
 function Req.Accept(r)
   update(r, "acceptee", { by = BF.MyName(), at = GetServerTime() })
+  Req.SyncWithBags()      -- déjà tout dans mes sacs : prête à envoyer tout de suite
   BF.Print(("Demande de %s acceptée."):format(short(r.who)))
   if BF.Bank.IsReady() then Req.AskWithdraw() else
     BF.Print("Les objets seront à retirer à ta prochaine ouverture du coffre de guilde (avec confirmation).")
@@ -412,26 +413,44 @@ function Req.ToWithdraw()
   return out, total
 end
 
--- « Prête à envoyer » mais les objets ne sont plus (tous) dans mes sacs (reposés au coffre, vendus, détruits…) :
--- la demande redevient « acceptée », le bouton Retirer revient et seul ce qui manque sera repris.
--- Vérifié seulement coffre ouvert (pas pendant l'envoi du courrier, qui vide aussi les sacs).
-function Req.CheckRetired()
-  if not BF.Bank.IsReady() or running then return end
+-- Les demandes que j'ai acceptées suivent mes sacs :
+--  * « Acceptée » et tous les objets déjà dans mes sacs → « Prête à envoyer » (rien à retirer du coffre) ;
+--  * « Prête à envoyer » mais les objets ne sont plus tous dans mes sacs (reposés au coffre, vendus, détruits…) →
+--    de nouveau « Acceptée » : le bouton Retirer revient et seul ce qui manque sera repris. Ce sens-là n'est vérifié
+--    que coffre ouvert (l'envoi du courrier vide aussi les sacs, juste avant que la demande passe « Livrée »).
+-- Les sacs servent d'abord aux demandes déjà prêtes, puis aux autres, dans l'ordre de la liste.
+function Req.SyncWithBags()
+  if running or not BF.IsOfficer() then return end
+  local atBank, me = BF.Bank.IsReady(), BF.MyName()
   local inBags = {}
-  for _, r in ipairs(Req.List(function(x) return x.status == "retiree" and x.by == BF.MyName() and x.who ~= BF.MyName() end)) do
+  local function covers(r)
     local ok = true
     for id, n in pairs(r.items) do
       if inBags[id] == nil then inBags[id] = bagCount(id) end
       if inBags[id] < n then ok = false end
-      inBags[id] = math.max(0, inBags[id] - n)
     end
-    if not ok then
+    return ok
+  end
+  local function take(r) for id, n in pairs(r.items) do inBags[id] = math.max(0, inBags[id] - n) end end
+  local mine = function(x) return x.by == me and x.who ~= me end
+  for _, r in ipairs(Req.List(function(x) return x.status == "retiree" and mine(x) end)) do
+    if covers(r) then take(r)
+    elseif atBank then
       update(r, "acceptee")
       BF.Print(("Demande de %s : les objets ne sont plus tous dans tes sacs, elle est de nouveau à retirer.")
         :format(short(r.who)))
     end
   end
+  for _, r in ipairs(Req.List(function(x) return x.status == "acceptee" and mine(x) end)) do
+    if covers(r) then
+      take(r)
+      update(r, "retiree")
+      BF.Print(("Demande de %s : tout est déjà dans tes sacs, elle est prête à envoyer.")
+        :format(short(r.who)))
+    end
+  end
 end
+Req.CheckRetired = Req.SyncWithBags
 
 -- Confirmation avant de toucher au coffre : la guilde veut voir ce qui va être retiré, et pour qui
 local confirm
@@ -515,7 +534,7 @@ end)
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
 retry:SetScript("OnEvent", function()
-  if BF.IsOfficer() then Req.CheckRetired() end
+  Req.SyncWithBags()
   if Req.withdrawWarning and next(Req.confirmedIds) and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw(Req.confirmedIds) end
 end)
 

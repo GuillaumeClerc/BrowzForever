@@ -162,59 +162,16 @@ function BF.Win.Place(frame)
   elseif frame.bfWinPlace then frame.bfWinPlace(frame)
   else BF.Win.Center(frame) end
 end
--- Superposition : toutes les fenêtres de l'addon sont au même plan ; celle qu'on ouvre ou sur laquelle on clique passe
--- entièrement devant (y compris ses icônes et boutons : chaque fenêtre reçoit une tranche de niveaux plus haute que
--- tout le contenu de celles qui sont derrière).
-local stack = {}          -- de la plus en arrière à la plus en avant
--- WoW ne déplace pas les éléments d'une fenêtre quand on change son niveau : on les déplace nous-mêmes, en gardant
--- l'écart de chacun avec son parent (au moins 1, sinon il passerait derrière le fond de sa fenêtre)
-local function relevel(frame, lvl)
-  local old = frame:GetFrameLevel()
-  frame:SetFrameLevel(lvl)
-  for _, child in ipairs({ frame:GetChildren() }) do
-    if child:GetFrameStrata() == frame:GetFrameStrata() then
-      relevel(child, lvl + math.max(1, child:GetFrameLevel() - old))
-    end
-  end
-end
-local function deepest(frame, lvl)
-  lvl = math.max(lvl or 0, frame:GetFrameLevel())
-  for _, child in ipairs({ frame:GetChildren() }) do
-    if child:GetFrameStrata() == frame:GetFrameStrata() then lvl = deepest(child, lvl) end
-  end
-  return lvl
-end
-local function restack()
-  local base = 10
-  for _, w in ipairs(stack) do
-    relevel(w, base)
-    base = deepest(w) + 2      -- la suivante commence au-dessus de mon contenu le plus haut
-  end
-end
-function BF.Win.Raise(frame)
-  for i, w in ipairs(stack) do if w == frame then table.remove(stack, i); break end end
-  stack[#stack + 1] = frame
-  restack()
-end
+-- Superposition : toutes les fenêtres de l'addon sont au même plan et « de premier niveau » : WoW fait passer
+-- entièrement devant (avec tout son contenu) celle qu'on ouvre ou sur laquelle on clique.
+function BF.Win.Raise(frame) frame:Raise() end
 function BF.Win.Stack(frame)
   if frame.bfStacked then return end
   frame.bfStacked = true
   frame:SetFrameStrata("HIGH")
-  stack[#stack + 1] = frame
-  frame:HookScript("OnShow", BF.Win.Raise)
+  frame:SetToplevel(true)
+  frame:HookScript("OnShow", function(self) self:Raise() end)
 end
--- un clic n'importe où dans une fenêtre (même sur un bouton) la fait passer devant
-local clicks = CreateFrame("Frame")
-clicks:RegisterEvent("GLOBAL_MOUSE_DOWN")
-clicks:SetScript("OnEvent", function()
-  for i = #stack, 1, -1 do
-    local w = stack[i]
-    if w:IsVisible() and w:IsMouseOver() then
-      if i < #stack then BF.Win.Raise(w) end
-      return
-    end
-  end
-end)
 -- ancien groupe exclusif : les fenêtres peuvent maintenant rester ouvertes ensemble (elles se déplacent)
 function BF.Win.Side() end
 -- à droite de la fenêtre principale si elle est ouverte, sinon au milieu de l'écran de jeu
