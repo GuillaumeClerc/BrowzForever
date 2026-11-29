@@ -99,9 +99,13 @@ Ord.OnChange(later)
 BF.Bank.OnLoaded(later)
 
 -- Fenêtre « Suivi des composants » ------------------------------------------------------------------
-local ROWS, ROW_H = 16, 22
+local ROWS, ROW_H = 40, 22      -- lignes créées ; celles affichées dépendent de la hauteur de la fenêtre
 local tw = CreateFrame("Frame", "BrowzForeverTracker", UIParent, "BasicFrameTemplateWithInset")
-tw:SetSize(430, 76 + ROWS * ROW_H); tw:SetFrameStrata("HIGH"); tw:Hide()
+tw:SetSize(430, 76 + 16 * ROW_H); tw:SetFrameStrata("HIGH"); tw:Hide()
+tw:SetResizable(true)
+if tw.SetResizeBounds then tw:SetResizeBounds(330, 76 + 4 * ROW_H, 800, 76 + ROWS * ROW_H)
+elseif tw.SetMinResize then tw:SetMinResize(330, 76 + 4 * ROW_H); tw:SetMaxResize(800, 76 + ROWS * ROW_H) end
+local function shown() return math.max(1, math.floor((tw:GetHeight() - 76) / ROW_H)) end
 BF.Win.Movable(tw, "tracker")
 tinsert(UISpecialFrames, "BrowzForeverTracker")
 tw.title = tw:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); tw.title:SetPoint("TOP", 0, -5)
@@ -114,7 +118,7 @@ tw.empty:SetWidth(380); tw.empty:SetText("Aucune commande en cours (ni prise par
 local lines, rows, off = {}, {}, 0
 for i = 1, ROWS do
   local r = CreateFrame("Button", nil, tw)
-  r:SetSize(400, ROW_H); r:SetPoint("TOPLEFT", 14, -46 - (i - 1) * ROW_H)
+  r:SetHeight(ROW_H); r:SetPoint("TOPLEFT", 14, -46 - (i - 1) * ROW_H); r:SetPoint("RIGHT", tw, "RIGHT", -16, 0)
   r.icon = Craft.ItemButton(r, 18); r.icon:SetPoint("LEFT", 14, 0)
   -- case « suivre » sur la ligne de la commande : décochée = composants masqués et plus surlignés au coffre
   r.check = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"); r.check:SetSize(20, 20); r.check:SetPoint("LEFT", -2, 0)
@@ -132,12 +136,21 @@ for i = 1, ROWS do
   end)
   r.check:SetScript("OnLeave", GameTooltip_Hide)
   r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  r.text:SetPoint("LEFT", r.icon, "RIGHT", 6, 0); r.text:SetWidth(220); r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
   r.right = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.right:SetPoint("RIGHT", -4, 0)
+  r.text:SetPoint("LEFT", r.icon, "RIGHT", 6, 0); r.text:SetPoint("RIGHT", r.right, "LEFT", -8, 0)
+  r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
   r.head = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   r.head:SetPoint("LEFT", 20, 0); r.head:SetPoint("RIGHT", -4, 0); r.head:SetJustifyH("LEFT"); r.head:SetWordWrap(false)
   r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-  r:SetScript("OnClick", function(self) if self.order and Ord.OpenView then Ord.OpenView(self.order) end end)
+  r:SetScript("OnClick", function(self)
+    -- Maj+clic sur un composant : son lien dans le chat
+    if self.itemId and IsModifiedClick("CHATLINK") then
+      local _, link = C_Item.GetItemInfo(self.itemId)
+      if link then ChatEdit_InsertLink(link) end
+      return
+    end
+    if self.order and Ord.OpenView then Ord.OpenView(self.order) end
+  end)
   rows[i] = r
 end
 
@@ -172,11 +185,13 @@ function BF.RefreshTracker()
   if refreshHud then refreshHud() end
   if not tw:IsShown() then return end
   build()
-  off = math.max(0, math.min(off, #lines - ROWS))
+  local n = shown()
+  off = math.max(0, math.min(off, #lines - n))
   tw.empty:SetShown(#lines == 0)
   for i, r in ipairs(rows) do
-    local l = lines[i + off]
+    local l = i <= n and lines[i + off]
     r.order = l and l.order
+    r.itemId = l and l.id
     if not l then r:Hide()
     elseif l.head then
       r.icon:Hide(); r.text:SetText(""); r.right:SetText(""); r.head:SetText(l.head)
@@ -190,7 +205,24 @@ function BF.RefreshTracker()
 end
 tw:EnableMouseWheel(true)
 tw:SetScript("OnMouseWheel", function(_, d) off = off - d * 3; BF.RefreshTracker() end)
-tw:SetScript("OnShow", function() off = 0; BF.RefreshTracker() end)
+tw:SetScript("OnShow", function()
+  local sz = BrowzForeverDB.ui.twSize
+  if sz then tw:SetSize(sz.w, sz.h) end
+  off = 0; BF.RefreshTracker()
+end)
+-- coin pour redimensionner la fenêtre
+local twGrip = CreateFrame("Button", nil, tw)
+twGrip:SetSize(14, 14); twGrip:SetPoint("BOTTOMRIGHT", -4, 4); twGrip:EnableMouse(true)
+twGrip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+twGrip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+twGrip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+twGrip:SetScript("OnMouseDown", function() tw:StartSizing("BOTTOMRIGHT") end)
+twGrip:SetScript("OnMouseUp", function()
+  tw:StopMovingOrSizing()
+  BrowzForeverDB.ui.twSize = { w = tw:GetWidth(), h = tw:GetHeight() }
+  BF.RefreshTracker()
+end)
+tw:SetScript("OnSizeChanged", function() if tw:IsShown() then BF.RefreshTracker() end end)
 
 -- Affichage « journal » : comme le suivi des quêtes, texte seul sur fond transparent, déplaçable (barre du haut) et
 -- redimensionnable (coin en bas à droite). Seulement les commandes cochées dans la fenêtre.
@@ -303,7 +335,7 @@ end
 
 -- bouton dans la fenêtre : passer en affichage journal
 tw.mode = CreateFrame("Button", nil, tw, "UIPanelButtonTemplate")
-tw.mode:SetSize(130, 20); tw.mode:SetPoint("BOTTOMRIGHT", -10, 4); tw.mode:SetText("Affichage journal")
+tw.mode:SetSize(130, 20); tw.mode:SetPoint("BOTTOMRIGHT", -22, 4); tw.mode:SetText("Affichage journal")
 tw.mode:SetScript("OnClick", function() setMode("journal"); tw:Hide(); showHud() end)
 tw.mode:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_LEFT"); GameTooltip:SetText("Affichage journal de quêtes")

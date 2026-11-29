@@ -412,6 +412,27 @@ function Req.ToWithdraw()
   return out, total
 end
 
+-- « Prête à envoyer » mais les objets ne sont plus (tous) dans mes sacs (reposés au coffre, vendus, détruits…) :
+-- la demande redevient « acceptée », le bouton Retirer revient et seul ce qui manque sera repris.
+-- Vérifié seulement coffre ouvert (pas pendant l'envoi du courrier, qui vide aussi les sacs).
+function Req.CheckRetired()
+  if not BF.Bank.IsReady() or running then return end
+  local inBags = {}
+  for _, r in ipairs(Req.List(function(x) return x.status == "retiree" and x.by == BF.MyName() and x.who ~= BF.MyName() end)) do
+    local ok = true
+    for id, n in pairs(r.items) do
+      if inBags[id] == nil then inBags[id] = bagCount(id) end
+      if inBags[id] < n then ok = false end
+      inBags[id] = math.max(0, inBags[id] - n)
+    end
+    if not ok then
+      update(r, "acceptee")
+      BF.Print(("Demande de %s : les objets ne sont plus tous dans tes sacs, elle est de nouveau à retirer.")
+        :format(short(r.who)))
+    end
+  end
+end
+
 -- Confirmation avant de toucher au coffre : la guilde veut voir ce qui va être retiré, et pour qui
 local confirm
 local function mkButton(parent, text, w, onClick)
@@ -478,6 +499,7 @@ BF.Bank.OnLoaded(function()
   withdrawLog = {}
   Req.postponed, Req.confirmedIds = {}, {}
   if BF.IsOfficer() then
+    Req.CheckRetired()
     Req.ShowSide()
     C_Timer.After(0.5, Req.AskWithdraw)
   end
@@ -493,6 +515,7 @@ end)
 local retry = CreateFrame("Frame")
 retry:RegisterEvent("BAG_UPDATE_DELAYED")
 retry:SetScript("OnEvent", function()
+  if BF.IsOfficer() then Req.CheckRetired() end
   if Req.withdrawWarning and next(Req.confirmedIds) and BF.IsOfficer() and BF.Bank.IsReady() then Req.Withdraw(Req.confirmedIds) end
 end)
 
@@ -1074,6 +1097,7 @@ function Req.ShowSide()
         if r.r.status == "attente" then Req.Refuse(r.r) else Req.Cancel(r.r) end
       end); r.b2:SetPoint("BOTTOMRIGHT", -4, 4)
       r.st = label(r, "GameFontHighlightSmall"); r.st:SetPoint("BOTTOMLEFT", 6, 8)
+      r.st:SetPoint("RIGHT", r.b1, "LEFT", -4, 0); r.st:SetJustifyH("LEFT"); r.st:SetWordWrap(false)
       r:EnableMouse(true)
       r:SetScript("OnMouseUp", function(self) if self.r then Req.ShowDetail(self.r) end end)
       sideRows[i] = r

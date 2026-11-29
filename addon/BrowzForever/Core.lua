@@ -133,6 +133,24 @@ function BF.Win.Movable(frame, key, place)
   end)
   frame.bfWinKey, frame.bfWinPlace = key, place
   BF.Win.Stack(frame)
+  -- bouton à gauche de la croix : remet la fenêtre à sa place par défaut (à droite de la fenêtre principale…)
+  local close = frame.CloseButton
+  if close then
+    local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    b:SetSize(22, 18); b:SetText("<"); b:SetPoint("RIGHT", close, "LEFT", 0, 0)
+    b:SetScript("OnClick", function()
+      if BrowzForeverDB then winDB()[key] = nil end
+      BF.Win.Place(frame)
+    end)
+    b:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+      GameTooltip:SetText(place == BF.Win.NextToMain and "Recoller à droite de la fenêtre principale"
+        or "Remettre la fenêtre à sa place par défaut")
+      GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    frame.bfResetBtn = b
+  end
 end
 -- à appeler à l'ouverture : position retenue, sinon placement par défaut
 function BF.Win.Place(frame)
@@ -148,15 +166,28 @@ end
 -- entièrement devant (y compris ses icônes et boutons : chaque fenêtre reçoit une tranche de niveaux plus haute que
 -- tout le contenu de celles qui sont derrière).
 local stack = {}          -- de la plus en arrière à la plus en avant
+-- WoW ne déplace pas les éléments d'une fenêtre quand on change son niveau : on les déplace nous-mêmes, en gardant
+-- l'écart de chacun avec son parent (au moins 1, sinon il passerait derrière le fond de sa fenêtre)
+local function relevel(frame, lvl)
+  local old = frame:GetFrameLevel()
+  frame:SetFrameLevel(lvl)
+  for _, child in ipairs({ frame:GetChildren() }) do
+    if child:GetFrameStrata() == frame:GetFrameStrata() then
+      relevel(child, lvl + math.max(1, child:GetFrameLevel() - old))
+    end
+  end
+end
 local function deepest(frame, lvl)
   lvl = math.max(lvl or 0, frame:GetFrameLevel())
-  for _, child in ipairs({ frame:GetChildren() }) do lvl = deepest(child, lvl) end
+  for _, child in ipairs({ frame:GetChildren() }) do
+    if child:GetFrameStrata() == frame:GetFrameStrata() then lvl = deepest(child, lvl) end
+  end
   return lvl
 end
 local function restack()
   local base = 10
   for _, w in ipairs(stack) do
-    w:SetFrameLevel(base)
+    relevel(w, base)
     base = deepest(w) + 2      -- la suivante commence au-dessus de mon contenu le plus haut
   end
 end
