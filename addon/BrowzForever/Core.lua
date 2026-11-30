@@ -2,7 +2,7 @@
 local ADDON, BF = ...
 _G.BrowzForever = BF
 
-BF.VERSION = "0.20.0"
+BF.VERSION = "0.20.1"
 BF.GUILD_NAME = "Browz Forever"   -- l'addon ne fait rien en dehors de cette guilde
 
 local function defaults()
@@ -42,6 +42,42 @@ end
 BF.OFFICER_RANKS = { ["Préz suprême"] = true, ["Ambazadeur"] = true }
 local function bare(name) return (tostring(name or ""):gsub("%-.*$", "")) end
 function BF.SameName(a, b) return a ~= nil and b ~= nil and bare(a) == bare(b) end
+-- Barre de défilement verticale (à placer par l'appelant, à droite d'une liste qui défile aussi à la molette).
+-- onScroll(offset) est appelé quand on la déplace ; bar:Sync(offset, max) la met à jour (cachée si max = 0).
+function BF.ScrollBar(parent, onScroll)
+  local sb = CreateFrame("Slider", nil, parent, "UIPanelScrollBarTemplate")
+  sb.scrollStep = 1
+  -- notre réaction AVANT toute valeur : celle du modèle cherche un cadre de défilement absent → erreur
+  -- (seulement quand c'est le joueur qui la déplace : jamais pendant la création ni pendant Sync)
+  sb.syncing = true
+  sb:SetScript("OnValueChanged", function(self, v)
+    if not self.syncing then onScroll(math.floor(v + 0.5)) end
+  end)
+  sb:SetMinMaxValues(0, 0); sb:SetValueStep(1); sb:SetObeyStepOnDrag(true); sb:SetValue(0)
+  sb.syncing = false
+  function sb:Sync(offset, max)
+    max = math.max(0, max or 0)
+    self.syncing = true
+    self:SetMinMaxValues(0, max); self:SetValue(math.max(0, math.min(offset or 0, max)))
+    self.syncing = false
+    self:SetShown(max > 0)
+  end
+  sb:Hide()
+  return sb
+end
+
+-- Ce personnage est-il dans la guilde ? (liste de guilde relue au plus une fois par minute ; vrai tant qu'elle est vide)
+local guildSet, guildAt = {}, -100
+function BF.InGuild(name)
+  if GetTime() - guildAt > 60 then
+    guildSet, guildAt = {}, GetTime()
+    for i = 1, (GetNumGuildMembers and GetNumGuildMembers() or 0) do
+      local n = GetGuildRosterInfo(i)
+      if n then guildSet[bare(n)] = true end
+    end
+  end
+  return next(guildSet) == nil or guildSet[bare(name)] == true
+end
 local ranks, ranksAt = {}, -100
 function BF.RankOf(name)
   if GetTime() - ranksAt > 30 then

@@ -68,13 +68,15 @@ for _, k in ipairs(KIND) do BF.OnMessage("Z" .. k, function(data) RECEIVE[k](dat
 -- 1 bis. Le bot comme relais : le client du pont écrit dans la boîte de réception tout ce que le bot connaît
 -- (demandes, commandes, recettes, photo de la banque). Lu à la connexion : chaque élément n'est gardé que s'il est
 -- plus récent que le mien, comme une copie relayée par un membre. Un joueur seul en jeu est donc à jour.
-local allowedKinds = { ZR = true, ZO = true, ZW = true, S = true }
+local allowedKinds = { ZR = true, ZO = true, ZW = true, S = true, ZL = true }   -- ZL : niveaux de l'Armurerie
 local function loadBotRelay()
   local list = (_G.BrowzForeverInbox or {}).relay
   if type(list) ~= "table" or #list == 0 then return end
   local n = 0
   for _, line in ipairs(list) do
-    local kind, data = type(line) == "string" and line:match("^(%a+)\t(.*)$")
+    -- (pas de « a and b:match() » : le « and » ne garderait que la 1re valeur, data serait toujours nil)
+    local kind, data
+    if type(line) == "string" then kind, data = line:match("^(%a+)\t(.*)$") end
     if kind and allowedKinds[kind] then BF.Dispatch(kind, data, nil); n = n + 1 end
   end
   BF.Debug(("Boîte de réception : %d élément(s) relus depuis le bot."):format(n))

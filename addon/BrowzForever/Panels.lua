@@ -111,9 +111,14 @@ local function rememberMe()
   BrowzForeverDB.chars = BrowzForeverDB.chars or {}
   local _, classFile = UnitClass("player")
   local gName, rankName = GetGuildInfo("player")
+  local guid = UnitGUID("player")
+  -- personnage renommé : l'ancien nom (même GUID) disparaît de « Tes personnages »
+  for name, c in pairs(BrowzForeverDB.chars) do
+    if guid and c.guid == guid and name ~= BF.MyName() then BrowzForeverDB.chars[name] = nil end
+  end
   BrowzForeverDB.chars[BF.MyName()] = {
     class = classFile, level = UnitLevel("player"), rank = rankName, guild = gName,
-    profs = readProfessions(), t = GetServerTime(),
+    profs = readProfessions(), t = GetServerTime(), guid = guid,
   }
 end
 BF.RememberMe = rememberMe

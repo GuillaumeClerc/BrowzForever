@@ -284,7 +284,7 @@ gpFrame:SetScript("OnEvent", function(_, e)
 end)
 
 -- Niveaux de métier connus par les fiches Browz (membres qui ont l'addon) ---------------------------
-local levelsCache, levelsAt = nil, 0
+local levelsCache, levelsAt, levelsBare = nil, 0, {}
 local function cardLevels()
   if levelsCache and GetTime() - levelsAt < 10 then return levelsCache end
   local out = {}
@@ -301,9 +301,35 @@ local function cardLevels()
       if p.sl and p.lvl then out[name] = out[name] or {}; out[name][p.sl] = p.lvl end
     end
   end
+  -- membres sans l'addon : niveaux de l'Armurerie de Blizzard, envoyés par le bot (relais « ZL » du Companion)
+  for name, a in pairs(BrowzForeverDB.armoryLevels or {}) do
+    if not out[name] then out[name] = a.l end
+  end
+  -- même personnage écrit « Nom » ou « Nom-Royaume » selon la source : index par nom sans royaume
+  levelsBare = {}
+  for name, l in pairs(out) do levelsBare[(name:gsub("%-.*$", ""))] = l end
   levelsCache, levelsAt = out, GetTime()
   return out
 end
+-- niveau connu d'un personnage dans un métier (fiche, mes persos ou Armurerie), quel que soit le format du nom
+local function levelOf(name, prof)
+  local l = cardLevels()[name] or levelsBare[(tostring(name):gsub("%-.*$", ""))]
+  return l and l[prof]
+end
+
+-- « ZL » (bot → boîte de réception) : 1^nom^heure^métier:niveau;métier:niveau…  — le plus récent gagne
+BF.OnMessage("ZL", function(data)
+  local v, name, t, list = strsplit("^", data or "")
+  if v ~= "1" or not name or name == "" then return end
+  t = tonumber(t) or 0
+  BrowzForeverDB.armoryLevels = BrowzForeverDB.armoryLevels or {}
+  local cur = BrowzForeverDB.armoryLevels[name]
+  if cur and (cur.t or 0) >= t then return end
+  local l = {}
+  for prof, lvl in (list or ""):gmatch("(%d+):(%d+)") do l[tonumber(prof)] = tonumber(lvl) end
+  BrowzForeverDB.armoryLevels[name] = { t = t, l = l }
+  levelsAt, memoAt = 0, 0                               -- niveaux et artisans recalculés au prochain affichage
+end)
 
 -- Recette « de base » : apprise d'office ou chez un maître
 local function isBasic(L, id)
@@ -361,10 +387,14 @@ function Craft.ComputeCrafters(prof, id)
     end
     for name, profs in pairs(guildProfs()) do
       if profs[prof] and not seen[name] and not (crafters()[name] and crafters()[name].profs[prof])
-        and not (cardLevels()[name] and cardLevels()[name][prof]) then
+        and not levelOf(name, prof) then
         out[#out + 1] = { name = name, kind = "metier" }; seen[name] = true
       end
     end
+  end
+  -- pas ceux qui ont quitté la guilde (ni l'ancien nom d'un personnage renommé)
+  for i = #out, 1, -1 do
+    if not BF.InGuild(out[i].name) then table.remove(out, i) end
   end
   local rank = { addon = 1, suppose = 2, apprendre = 3, patron = 4, metier = 5 }
   table.sort(out, function(a, b)
@@ -395,7 +425,7 @@ function Craft.WhyNot(name, prof, id)
       return nil
     end
   end
-  local lvl = (cardLevels()[name] or {})[prof]
+  local lvl = levelOf(name, prof)
   local learned = ((crafters()[name] or {}).profs or {})[prof]
   if not lvl and not learned then return ("Tu n'as pas le métier %s."):format(pname) end
   local need = L and L:GetRequiredSkill(prof, id) or 0
@@ -717,7 +747,7 @@ dTitle:SetPoint("TOPLEFT", dIcon, "TOPRIGHT", 8, -2); dTitle:SetPoint("RIGHT", v
 local dSub = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 dSub:SetPoint("TOPLEFT", dTitle, "BOTTOMLEFT", 0, -4); dSub:SetPoint("RIGHT", view, "RIGHT", -16, 0); dSub:SetJustifyH("LEFT")
 local dText = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-dText:SetPoint("TOPLEFT", dIcon, "BOTTOMLEFT", 0, -10); dText:SetPoint("RIGHT", view, "RIGHT", -16, 0)
+dText:SetPoint("TOPLEFT", dIcon, "BOTTOMLEFT", 0, -10); dText:SetPoint("RIGHT", view, "RIGHT", -40, 0)   -- place pour la barre
 dText:SetJustifyH("LEFT"); dText:SetJustifyV("TOP"); dText:SetSpacing(2)
 local compLabel = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 compLabel:SetPoint("TOPLEFT", dText, "BOTTOMLEFT", 0, -10); compLabel:SetText("Composants (survol : détail)")
@@ -744,13 +774,32 @@ Craft.Short = short
 local KIND_TAG = { addon = "", suppose = " |cff999999(supposé)|r", apprendre = " |cffff9933(à apprendre chez un maître)|r",
                    patron = " |cffff9933(patron à obtenir)|r", metier = " |cff999999(niveau inconnu)|r" }
 Craft.KIND_TAG = KIND_TAG
+local ART_LINES = 6
+local artFor, artOff = nil, 0
+local function artisanLine(w)
+  return ("%s%s%s"):format(short(w.name), w.s and (" · " .. w.s) or "", KIND_TAG[w.kind] or "")
+end
 
-local function showDetail()
+local showDetail
+-- liste des artisans : 6 lignes, molette ou barre à droite pour faire défiler
+local artBar = BF.ScrollBar(view, function(v) artOff = v; showDetail() end)
+artBar:SetPoint("TOPLEFT", dText, "TOPRIGHT", 6, -16)        -- toute la hauteur de la liste (titre compris)
+artBar:SetPoint("BOTTOMLEFT", dText, "BOTTOMRIGHT", 6, 16)
+local artBox = CreateFrame("Frame", nil, view)
+artBox:SetPoint("TOPLEFT", dText, "TOPLEFT"); artBox:SetPoint("BOTTOMRIGHT", dText, "BOTTOMRIGHT")
+artBox:EnableMouseWheel(true)
+artBox:SetScript("OnMouseWheel", function(_, delta)
+  if not (selected and #selected.who > ART_LINES) then return end
+  artOff = math.max(0, math.min(artOff - delta, #selected.who - ART_LINES))
+  showDetail()
+end)
+
+showDetail = function()
   local r = selected
   craftBtn:SetEnabled(r ~= nil and BF.Orders ~= nil)
   for _, b in ipairs(compBtns) do b:Hide() end
   if not r then
-    dIcon:Hide(); dTitle:SetText(""); dSub:SetText(""); compLabel:Hide(); dStatus:SetText("")
+    dIcon:Hide(); dTitle:SetText(""); dSub:SetText(""); compLabel:Hide(); dStatus:SetText(""); artBar:Sync(0, 0)
     local todo = Craft.Unscanned()
     dText:SetText("|cffaaaaaaChoisis un métier (icônes) puis une catégorie, ou tape le nom d'une recette ou d'un objet.\n\n" ..
       "Par défaut, seules les recettes de plus haut niveau sont affichées : coche « Tous les niveaux » dans une " ..
@@ -763,12 +812,16 @@ local function showDetail()
   dIcon:SetRecipe(r.prof, r.id); dIcon:Show()
   dTitle:SetText(r.name)
   dSub:SetText(("%s · niveau %d · %s"):format(PROF_NAMES[r.prof] or r.prof, r.need, Craft.CategoryOf(r.prof, r.id)))
-  local lines = { "|cffffd100Artisans|r" }
-  for i, w in ipairs(r.who) do
-    if i > 5 then lines[#lines + 1] = ("… et %d autre(s)"):format(#r.who - 5); break end
-    lines[#lines + 1] = ("%s%s%s"):format(short(w.name), w.s and (" · " .. w.s) or "", KIND_TAG[w.kind] or "")
+  -- 6 artisans visibles ; molette ou barre à droite pour les autres
+  if artFor ~= r then artFor, artOff = r, 0 end
+  artOff = math.max(0, math.min(artOff, #r.who - ART_LINES))
+  local lines = { #r.who > ART_LINES and ("|cffffd100Artisans|r |cff999999(%d)|r"):format(#r.who) or "|cffffd100Artisans|r" }
+  for i = artOff + 1, math.min(#r.who, artOff + ART_LINES) do
+    lines[#lines + 1] = artisanLine(r.who[i])
   end
+  if #r.who == 0 then lines[#lines + 1] = "|cff999999aucun connu|r" end
   dText:SetText(table.concat(lines, "\n"))
+  artBar:Sync(artOff, #r.who - ART_LINES)
   compLabel:Show()
   local all = true
   for i, g in ipairs(Craft.Reagents(r.prof, r.id)) do

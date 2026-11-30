@@ -1280,7 +1280,7 @@ function Req.ShowSide()
     s.title:SetPoint("TOP", 0, -5); s.title:SetText("Browz Forever — Demandes")
     for i = 1, 5 do
       local r = CreateFrame("Frame", nil, s)
-      r:SetSize(306, 52); r:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 54)
+      r:SetSize(288, 52); r:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 54)   -- place pour la barre à droite
       r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(1, 1, 1, 0.05)
       r.top = label(r); r.top:SetPoint("TOPLEFT", 6, -4); r.top:SetPoint("RIGHT", -6, 0)
       r.mid = label(r, "GameFontHighlightSmall"); r.mid:SetPoint("TOPLEFT", 6, -20); r.mid:SetPoint("RIGHT", -6, 0)
@@ -1298,6 +1298,10 @@ function Req.ShowSide()
       r:SetScript("OnMouseUp", function(self) if self.r then Req.ShowDetail(self.r) end end)
       sideRows[i] = r
     end
+    -- barre de défilement à droite des demandes (plus de 5)
+    s.bar = BF.ScrollBar(s, function(v) Req.SetSideOffset(v) end)
+    s.bar:SetPoint("TOPLEFT", sideRows[1], "TOPRIGHT", 2, -16)
+    s.bar:SetPoint("BOTTOMLEFT", sideRows[#sideRows], "BOTTOMRIGHT", 2, 16)
     s.log = label(s, "GameFontHighlightSmall"); s.log:SetPoint("TOPLEFT", 16, -306); s.log:SetPoint("RIGHT", -16, 0)
     s.log:SetWordWrap(true); s.log:SetJustifyV("TOP"); s.log:SetHeight(85)
     s.withdraw = button(s, "Tout retirer", 110, function()
@@ -1316,6 +1320,7 @@ function Req.ShowSide()
 end
 
 local sideOff = 0
+function Req.SetSideOffset(v) sideOff = v; Req.RefreshSide() end
 function Req.RefreshSide()
   local s = Req.side
   local open = Req.List(function(r) return r.status == "attente" or mineToDeliver(r) end)
@@ -1328,6 +1333,7 @@ function Req.RefreshSide()
     s:SetScript("OnMouseWheel", function(_, d) sideOff = sideOff - d; Req.RefreshSide() end)
     s.more = s:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); s.more:SetPoint("TOPRIGHT", -14, -296)
   end
+  s.bar:Sync(sideOff, #open - #sideRows)
   s.more:SetText(#open > #sideRows and ("%d–%d sur %d (molette)"):format(sideOff + 1, math.min(#open, sideOff + #sideRows), #open) or "")
   for i, row in ipairs(sideRows) do
     local r = open[i + sideOff]

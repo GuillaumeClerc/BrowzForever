@@ -118,7 +118,7 @@ tw.empty:SetWidth(380); tw.empty:SetText("Aucune commande en cours (ni prise par
 local lines, rows, off = {}, {}, 0
 for i = 1, ROWS do
   local r = CreateFrame("Button", nil, tw)
-  r:SetHeight(ROW_H); r:SetPoint("TOPLEFT", 14, -46 - (i - 1) * ROW_H); r:SetPoint("RIGHT", tw, "RIGHT", -16, 0)
+  r:SetHeight(ROW_H); r:SetPoint("TOPLEFT", 14, -46 - (i - 1) * ROW_H); r:SetPoint("RIGHT", tw, "RIGHT", -36, 0)
   r.icon = Craft.ItemButton(r, 18); r.icon:SetPoint("LEFT", 14, 0)
   -- case « suivre » sur la ligne de la commande : décochée = composants masqués et plus surlignés au coffre
   r.check = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"); r.check:SetSize(20, 20); r.check:SetPoint("LEFT", -2, 0)
@@ -187,6 +187,10 @@ function BF.RefreshTracker()
   build()
   local n = shown()
   off = math.max(0, math.min(off, #lines - n))
+  tw.bar:ClearAllPoints()
+  tw.bar:SetPoint("TOPRIGHT", tw, "TOPRIGHT", -14, -46 - 16)
+  tw.bar:SetPoint("BOTTOMRIGHT", tw, "TOPRIGHT", -14, -46 - n * ROW_H + 16)
+  tw.bar:Sync(off, #lines - n)
   tw.empty:SetShown(#lines == 0)
   for i, r in ipairs(rows) do
     local l = i <= n and lines[i + off]
@@ -205,6 +209,8 @@ function BF.RefreshTracker()
 end
 tw:EnableMouseWheel(true)
 tw:SetScript("OnMouseWheel", function(_, d) off = off - d * 3; BF.RefreshTracker() end)
+-- barre de défilement à droite (hauteur = lignes affichées, recalculée à chaque mise à jour)
+tw.bar = BF.ScrollBar(tw, function(v) off = v; BF.RefreshTracker() end)
 tw:SetScript("OnShow", function()
   local sz = BrowzForeverDB.ui.twSize
   if sz then tw:SetSize(sz.w, sz.h) end
@@ -282,6 +288,9 @@ hud:SetScript("OnSizeChanged", function() if refreshHud then refreshHud() end en
 local hudOff, hudLines = 0, {}
 hud:EnableMouseWheel(true)
 hud:SetScript("OnMouseWheel", function(_, d) hudOff = hudOff - d * 2; refreshHud() end)
+local hudBar = BF.ScrollBar(hud, function(v) hudOff = v; refreshHud() end)
+hudBar:SetPoint("TOPRIGHT", hud, "TOPRIGHT", -2, -20 - 16)
+hudBar:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -2, 18 + 16)
 local hudFS = {}
 local function fs(i)
   if not hudFS[i] then
@@ -315,10 +324,12 @@ function refreshHud()
     local f = fs(i)
     if l then
       f:SetFontObject(l.font); f:SetText(l.text)
-      f:ClearAllPoints(); f:SetPoint("TOPLEFT", 6, -20 - (i - 1) * LINE_H); f:SetPoint("RIGHT", hud, "RIGHT", -6, 0)
+      f:ClearAllPoints(); f:SetPoint("TOPLEFT", 6, -20 - (i - 1) * LINE_H)
+      f:SetPoint("RIGHT", hud, "RIGHT", #hudLines > fit and -24 or -6, 0)       -- place pour la barre
       f:Show()
     else f:Hide() end
   end
+  hudBar:Sync(hudOff, #hudLines - fit)
   bar.text:SetText(#hudLines > fit and ("Composants |cff999999(%d–%d sur %d, molette)|r"):format(hudOff + 1, hudOff + fit, #hudLines) or "Composants")
 end
 local function showHud()

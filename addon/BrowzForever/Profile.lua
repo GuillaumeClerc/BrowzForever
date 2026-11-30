@@ -281,10 +281,11 @@ local function saveRoster()
   if not (BF.active and BF.Bridge.IsOn()) then return end
   local members = {}
   for i = 1, (GetNumGuildMembers() or 0) do
-    local name, rankName, _, level, _, _, note, _, online, _, classFile = GetGuildRosterInfo(i)
+    local name, rankName, _, level, _, _, note, _, online, _, classFile, _, _, _, _, _, guid = GetGuildRosterInfo(i)
     if name then
+      -- guid : identifiant du jeu, qui ne change pas quand le personnage est renommé (le bot s'en sert)
       members[name] = { class = classFile, level = level, rank = rankName, online = online and true or nil,
-        seen = (not online) and seenText(i) or nil, note = (note and note ~= "") and note or nil }
+        seen = (not online) and seenText(i) or nil, note = (note and note ~= "") and note or nil, guid = guid }
     end
   end
   BrowzForeverDB.roster = { t = GetServerTime(), members = members }
