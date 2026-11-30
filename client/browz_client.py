@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 19                             # à publier sur GitHub avec l'étiquette « client-v19 »
+CLIENT_VERSION = 20                             # à publier sur GitHub avec l'étiquette « client-v20 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -390,7 +390,7 @@ def settings_window():
         view["restarting"] = True
         msg.set("Redémarrage du client…")
         try:
-            spawn()
+            spawn("--client")
         except OSError as e:
             msg.set("Impossible de lancer le client : %s" % e)
 
@@ -585,7 +585,7 @@ def restart_self(lock, why):
     log(why)
     if lock:
         lock.close()
-    spawn()
+    spawn("--client")
     os._exit(0)
 
 
@@ -1274,6 +1274,16 @@ def fetch_inbox(cfg, sender):
         return None
 
 
+def same_file(a, b):
+    """Même fichier, quelle que soit l'écriture du chemin (majuscules, nom court Windows, lien…)."""
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def installed_exe():
     base = os.environ.get("LOCALAPPDATA")
     return os.path.join(base, "BrowzForever", "Client", "BrowzClient.exe") if base else None
@@ -1283,8 +1293,10 @@ def main():
     # un exe lancé ailleurs que dans le dossier d'installation (téléchargements, dossier de fabrication…) avait ses
     # propres réglages et remplaçait le vrai client : on lance plutôt le client installé
     inst = installed_exe()
-    if FROZEN and inst and "--ici" not in sys.argv and \
-            os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(os.path.abspath(inst)):
+    # « --client » = relance interne (bouton « Redémarrer le client », mise à jour) : le client démarre ici même.
+    # Avant, une relance sans argument passait par cette redirection quand le chemin de l'exe était écrit autrement
+    # que celui du dossier d'installation (nom court, dossier redirigé…) : chaque clic ouvrait une nouvelle fenêtre.
+    if FROZEN and inst and "--ici" not in sys.argv and "--client" not in sys.argv and not same_file(sys.executable, inst):
         if not os.path.exists(inst):     # exe téléchargé lancé pour la première fois : il s'installe
             try:
                 self_install(inst)
