@@ -72,6 +72,24 @@ altsTitle:ClearAllPoints(); altsTitle:SetPoint("TOPLEFT", discordNote, "BOTTOMLE
 local alts = paragraph(liaison, "", RX, -186, 245)
 alts:ClearAllPoints(); alts:SetPoint("TOPLEFT", altsTitle, "BOTTOMLEFT", 0, -8)
 
+-- État du Companion sur ce PC (en bas à gauche) : connu au chargement ou au /reload seulement
+local companionNote = liaison:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+companionNote:SetPoint("BOTTOMLEFT", 20, 16)
+companionNote:SetWidth(280); companionNote:SetJustifyH("LEFT"); companionNote:SetSpacing(2)
+
+local function refreshCompanion()
+  local inbox = _G.BrowzForeverInbox
+  if not BF.Bridge.Installed() then
+    companionNote:SetText("|cffff8800Companion non installé sur ce PC.|r Tes dépôts et demandes passent par celui "
+      .. "d'un autre membre connecté. Bouton « Lien du client » pour l'installer.")
+  elseif BF.Bridge.Paused() then
+    companionNote:SetText("|cffff8800Companion en pause sur ce PC|r : rien ne part sur Discord d'ici. Ce que tu "
+      .. "fais est gardé et part à la reprise (« Reprendre », puis /reload).")
+  else
+    companionNote:SetText(("|cff33ff99Companion actif sur ce PC|r |cffaaaaaa(v%s)|r"):format(tostring(inbox.client or "?")))
+  end
+end
+
 local function classColored(name, classFile)
   local c = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
   return c and ("|c%s%s|r"):format(c.colorStr, name) or name
@@ -157,6 +175,7 @@ local function refreshLiaison()
       #profs > 0 and table.concat(profs, ", ") or "aucun métier principal")
   end
   alts:SetText(table.concat(lines, "\n"))
+  refreshCompanion()
 end
 
 save:SetScript("OnClick", function()

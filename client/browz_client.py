@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -29,7 +30,10 @@ UPDATE_KEY_N = int(
 UPDATE_KEY_E = 65537
 # Adresse du bot publiée par Bellock (fichier signé avec la même clé) : si le bot change d'adresse (hébergeur…),
 # les clients qui n'arrivent plus à le joindre la récupèrent ici tout seuls.
-ADDRESS_URL = "https://raw.githubusercontent.com/GuillaumeClerc/BrowzForever/main/client/adresse_bot.json"
+# Fichiers publiés sur la branche main du dépôt public (adresse du bot, version de l'addon publiée).
+REPO_RAW = "https://raw.githubusercontent.com/GuillaumeClerc/BrowzForever/main/"
+ADDRESS_URL = REPO_RAW + "client/adresse_bot.json"
+ADDON_TOC_URL = REPO_RAW + "addon/BrowzForever/BrowzForever.toc"
 # Sur le PC de Bellock seulement : clé privée et dépôt git, pour publier une nouvelle adresse depuis les réglages.
 SIGN_KEY_PATH = os.path.join(os.path.expanduser("~"), "Documents", "BrowzClient", "signature_privee.json")
 REPO_CLIENT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "BrowzForever", "client")
@@ -41,7 +45,8 @@ POLL_SECONDS = 3
 RES_DIR = getattr(sys, "_MEIPASS", HERE)       # fichiers embarqués dans l'exe (icône)
 # état du client, donné à la fenêtre des réglages (elle le demande sur le port local)
 STATUS = {"v": CLIENT_VERSION, "pid": os.getpid(), "started": int(time.time()), "ok_t": 0, "err": "", "err_t": 0,
-          "pending": 0, "bad_key": False, "bot_url": "", "wow": "", "wow_ok": False}
+          "pending": 0, "bad_key": False, "bot_url": "", "wow": "", "wow_ok": False, "paused": False, "game": False,
+          "addon_last": ""}
 
 
 LOG_PATH = os.path.join(HERE, "browz_client.log")
@@ -383,6 +388,7 @@ def settings_window():
         if changed_url:
             disk.pop("adresse_t", None)
         save_json(CONFIG_PATH, disk)
+        send_client(b"WAKE")              # le client en veille relit ses réglages tout de suite
         if not quiet:
             msg.set("Enregistré : le client l'applique tout de suite.")
         if not view["status"]:            # client arrêté, ou ancienne version qui ne relit pas ses réglages
@@ -431,6 +437,16 @@ def settings_window():
     tk.Button(bar, text="Redémarrer le client", width=18, command=restart).pack(side="left", padx=3)
     tk.Button(bar, text="Chercher une mise à jour", width=21, command=check_update).pack(side="left", padx=3)
     tk.Button(bar, text="Journal", width=9, command=open_log).pack(side="left", padx=3)
+
+    def toggle_pause():
+        st = view["status"] or {}
+        if send_client(b"RESUME" if st.get("paused") else b"PAUSE"):
+            msg.set("Reprise du client…" if st.get("paused") else "Client en pause jusqu'à « Reprendre » ou au "
+                    "prochain démarrage du PC.")
+        else:
+            msg.set("Le client ne tourne pas.")
+    pause_btn = tk.Button(bar, text="Pause", width=10, command=toggle_pause)
+    pause_btn.pack(side="left", padx=3)
     if can_publish():
         tk.Button(root, text="Publier cette adresse pour toute la guilde (Bellock)", command=publish).grid(
             row=5, columnspan=3, pady=(0, 4))
@@ -484,7 +500,14 @@ def settings_window():
             if view["restarting"] and st.get("pid") and st.get("started", 0) > time.time() - 120:
                 view["restarting"] = False
                 msg.set("Client redémarré.")
-            show("client", "● En marche depuis %s" % ago(st.get("started", time.time())).replace("il y a ", ""), GREEN)
+            since = ago(st.get("started", time.time())).replace("il y a ", "")
+            if st.get("paused"):
+                show("client", "● En pause : rien n'est envoyé. « Reprendre » (ou redémarrer le PC) pour relancer.",
+                     ORANGE)
+            elif "game" in st and not st["game"]:
+                show("client", "● En veille (jeu fermé) : il se réveille quand WoW Forever se lance.", GREEN)
+            else:
+                show("client", "● En marche depuis %s" % since, GREEN)
             if st.get("bad_key"):
                 show("bot", "✖ Clé de pont refusée : tape /browz cle sur Discord et colle la nouvelle clé.", RED)
             elif st.get("err_t", 0) > st.get("ok_t", 0):
@@ -511,10 +534,19 @@ def settings_window():
             else:
                 msg.set("Tu as la dernière version (%d)." % run_v)
         show("version", "v%d" % run_v, GREY)
+        pause_btn.config(text="Reprendre" if (st or {}).get("paused") else "Pause",
+                         state="normal" if st else "disabled")
         if view.get("searching"):
             show("jeu", "… recherche du dossier de WoW Forever", GREY)
         elif wow_ok(fields["wow_path"].get().strip()):
-            show("jeu", "✔ Addon trouvé dans ce dossier", GREEN)
+            have, last = addon_version(fields["wow_path"].get().strip()), (st or {}).get("addon_last") or ""
+            if have and last and version_key(have) < version_key(last):
+                show("jeu", "Addon %s : la version %s est disponible, mets-le à jour avec CurseForge." % (have, last),
+                     ORANGE)
+            elif have and last:
+                show("jeu", "✔ Addon %s, à jour" % have, GREEN)
+            else:
+                show("jeu", "✔ Addon %s trouvé dans ce dossier" % have, GREEN)
         else:
             show("jeu", "✖ " + WOW_BAD, RED)
         if view.get("found") is not None:
@@ -656,6 +688,12 @@ def single_instance():
             except OSError as e:
                 log("Port local du client fermé (%s) : la fenêtre ne pourra plus voir son état." % e)
                 return
+            if msg.startswith(b"PAUSE"):
+                set_paused(True)
+            elif msg.startswith(b"RESUME"):
+                set_paused(False)
+            elif msg.startswith(b"WAKE"):
+                WAKE.set()
             if msg.startswith(b"STOP"):
                 log("Un nouveau lancement du client prend la relève : arrêt de celui-ci.")
                 os._exit(0)
@@ -671,6 +709,238 @@ def ask_running_client_to_stop():
         return True
     except OSError:
         return False
+
+
+# ---------------------------------------------------------------- veille, pause, icône de notification
+# Le client ne travaille que quand le jeu tourne. Jeu fermé (ou pause), il dort sans rien vérifier : il est
+# réveillé par un événement — la fenêtre du jeu passe au premier plan (crochet Windows), la fenêtre Companion
+# (réglages enregistrés, pause, reprise) ou l'icône de notification.
+WAKE = threading.Event()
+TRAY = {}            # icône de notification (si pystray est là) : {"refresh": fonction}
+
+
+def tray_refresh():
+    fn = TRAY.get("refresh")
+    if fn:
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+def set_paused(on):
+    """Pause manuelle : gardée en mémoire seulement, jamais sur le disque (un redémarrage du PC la lève)."""
+    if STATUS["paused"] == bool(on):
+        return
+    STATUS["paused"] = bool(on)
+    log("Companion en pause jusqu'à « Reprendre » ou au prochain démarrage." if on else "Companion : reprise.")
+    tray_refresh()
+    WAKE.set()
+
+
+def quit_client():
+    log("Companion quitté (icône de notification). Il repart au prochain démarrage du PC ou en ouvrant Browz Forever Companion.")
+    os._exit(0)
+
+
+def _norm(p):
+    return os.path.normcase(os.path.normpath(p)) if p else ""
+
+
+def _k32():
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(wintypes.DWORD))
+    k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return k32
+
+
+def pid_dir(pid):
+    """Dossier du programme d'un processus ("" si illisible)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = _k32()
+    h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+        return os.path.dirname(buf.value) if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        k32.CloseHandle(h)
+
+
+def all_pids():
+    import ctypes
+    from ctypes import wintypes
+    pids, got = (wintypes.DWORD * 8192)(), wintypes.DWORD()
+    if not ctypes.WinDLL("psapi").EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(got)):
+        return []
+    return list(pids[:got.value // ctypes.sizeof(wintypes.DWORD)])
+
+
+class GameWatch:
+    """Le jeu (un programme lancé depuis le dossier de WoW Forever) tourne-t-il ? Sans Windows : toujours « oui »."""
+
+    def __init__(self, wow):
+        self.wow = _norm(wow)
+        self.handle = None
+        self.seen = None          # (pid, dossier) vu au premier plan par le crochet
+        self.available = os.name == "nt"
+
+    def _open(self, pid):
+        h = _k32().OpenProcess(0x00100000 | 0x1000, False, pid)   # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        if h:
+            self.handle = h
+        return bool(h)
+
+    def find(self):
+        """Au démarrage du client : le jeu tourne peut-être déjà."""
+        if not self.available:
+            return
+        try:
+            for pid in all_pids():
+                if self.wow and _norm(pid_dir(pid)) == self.wow and self._open(pid):
+                    return
+        except (OSError, AttributeError, ValueError):
+            pass
+
+    def running(self):
+        if not self.available:
+            return True
+        if self.handle is None and self.seen and _norm(self.seen[1]) == self.wow:
+            self._open(self.seen[0])
+        self.seen = None
+        if self.handle is None:
+            return False
+        if _k32().WaitForSingleObject(self.handle, 0) == 0x102:   # WAIT_TIMEOUT : toujours en vie
+            return True
+        _k32().CloseHandle(self.handle)
+        self.handle = None
+        return False
+
+    def hook(self):
+        """Crochet Windows sur le changement de fenêtre au premier plan : le lancement du jeu réveille le client.
+        Si le dossier réglé est faux, une fenêtre lancée depuis un dossier qui contient l'addon le donne."""
+        if not self.available:
+            return
+
+        def run():
+            try:
+                import ctypes
+                from ctypes import wintypes
+                user32 = ctypes.WinDLL("user32")
+                proc_t = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG,
+                                            wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+
+                def on_foreground(_hook, _event, hwnd, _obj, _child, _thread, _t):
+                    try:
+                        pid = wintypes.DWORD()
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if self.handle is not None or not pid.value:
+                            return
+                        d = pid_dir(pid.value)
+                        if d and (_norm(d) == self.wow or (not wow_ok(self.wow) and wow_ok(d))):
+                            self.seen = (pid.value, d)
+                            WAKE.set()
+                    except Exception:
+                        pass
+
+                self._proc = proc_t(on_foreground)          # garder la référence (sinon le crochet plante)
+                user32.SetWinEventHook.restype = wintypes.HANDLE
+                user32.SetWinEventHook.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, proc_t,
+                                                   wintypes.DWORD, wintypes.DWORD, wintypes.DWORD)
+                if not user32.SetWinEventHook(3, 3, None, self._proc, 0, 0, 0):   # EVENT_SYSTEM_FOREGROUND
+                    raise OSError("SetWinEventHook")
+                msg = wintypes.MSG()
+                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+            except Exception as e:
+                log("Détection du lancement du jeu indisponible (%s) : le client reste éveillé." % e)
+                self.available = False
+                WAKE.set()
+        threading.Thread(target=run, daemon=True).start()
+
+
+def start_tray():
+    """Icône dans la zone de notification (en bas à droite) : ouvrir, pause / reprise, quitter."""
+    try:
+        import pystray
+        from PIL import Image, ImageOps
+    except ImportError:
+        return
+    try:
+        img = Image.open(os.path.join(RES_DIR, "browz.png")).convert("RGBA")
+        grey = ImageOps.grayscale(img).convert("RGBA")
+        grey.putalpha(img.getchannel("A"))
+    except (OSError, ValueError):
+        return
+
+    def tip():
+        if STATUS["paused"]:
+            return "%s : en pause" % APP_NAME
+        return "%s : %s" % (APP_NAME, "en marche" if STATUS["game"] else "en veille (jeu fermé)")
+
+    icon = pystray.Icon("BrowzForeverCompanion", img, tip(), pystray.Menu(
+        pystray.MenuItem("Ouvrir Browz Forever Companion", lambda: open_settings(), default=True),
+        pystray.MenuItem(lambda _: "Reprendre" if STATUS["paused"] else "Mettre en pause",
+                         lambda: set_paused(not STATUS["paused"])),
+        pystray.MenuItem("Quitter", lambda: (icon.stop(), quit_client()))))
+
+    def refresh():
+        icon.icon = grey if STATUS["paused"] else img
+        icon.title = tip()
+        icon.update_menu()
+    TRAY["refresh"] = refresh
+    threading.Thread(target=icon.run, daemon=True).start()
+
+
+def send_client(cmd):
+    """Commande au client qui tourne (fenêtre Companion) : PAUSE, RESUME, WAKE."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=3) as c:
+            c.sendall(cmd)
+        return True
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- version de l'addon
+def toc_version(text):
+    m = re.search(r"^##\s*Version:\s*(\S+)", text or "", re.M)
+    return m.group(1) if m else ""
+
+
+def addon_version(wow):
+    """Version de l'addon installé (ligne « ## Version » de son .toc)."""
+    if not wow_ok(wow):
+        return ""
+    d = os.path.join(wow, ADDON_DIR)
+    try:
+        with open(os.path.join(d, os.path.basename(d) + ".toc"), encoding="utf-8", errors="replace") as f:
+            return toc_version(f.read())
+    except OSError:
+        return ""
+
+
+def latest_addon_version():
+    """Dernière version publiée : celle du .toc sur la branche main du dépôt (c'est ce qui publie sur CurseForge)."""
+    try:
+        return toc_version(_get(ADDON_TOC_URL).decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return ""
+
+
+def version_key(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or ""))
 
 
 # ---------------------------------------------------------------- lecture des SavedVariables
@@ -1427,7 +1697,7 @@ def lua_str(v):
     return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\t", "\\t") + '"'
 
 
-def write_inbox(wow, inbox, state):
+def write_inbox(wow, inbox, state, paused=False):
     reqs, decisions = inbox.get("requests") or [], inbox.get("decisions") or []
     rows = []
     for r in reqs:
@@ -1443,12 +1713,14 @@ def write_inbox(wow, inbox, state):
     # tout ce que le bot connaît (demandes, commandes, recettes, photo de la banque) : le jeu garde le plus récent,
     # donc un membre seul en jeu est à jour dès sa connexion
     rrows = ["    %s," % lua_str(x) for x in (inbox.get("relay") or []) if isinstance(x, str) and "\t" in x]
-    body = "\n".join(rows) + "\n--\n" + "\n".join(drows) + "\n--\n" + "\n".join(orows) + "\n--\n" + "\n".join(rrows)
+    body = ("\n".join(rows) + "\n--\n" + "\n".join(drows) + "\n--\n" + "\n".join(orows) + "\n--\n" + "\n".join(rrows)
+            + ("\n--pause" if paused else ""))
     text = ("-- Écrit par le client Browz Forever (pont) : demandes, décisions et commandes faites sur Discord. "
             "Ne pas modifier.\n"
-            "BrowzForeverInbox = {\n  t = %d,\n  client = %d,\n  requests = {\n%s\n  },\n  decisions = {\n%s\n  },\n"
+            "BrowzForeverInbox = {\n  t = %d,\n  client = %d,\n  paused = %s,\n  requests = {\n%s\n  },\n  decisions = {\n%s\n  },\n"
             "  orders = {\n%s\n  },\n  relay = {\n%s\n  },\n}\n"
-            % (int(time.time()), CLIENT_VERSION, "\n".join(rows), "\n".join(drows), "\n".join(orows), "\n".join(rrows)))
+            % (int(time.time()), CLIENT_VERSION, "true" if paused else "false", "\n".join(rows), "\n".join(drows),
+               "\n".join(orows), "\n".join(rrows)))
     folder = os.path.join(wow, "Interface", "AddOns", "BrowzForever_Inbox")
     path = os.path.join(folder, "Inbox.lua")
     # réécrit si le contenu change, si le fichier a été remplacé (mise à jour de l'addon), et au moins toutes les
@@ -1600,11 +1872,46 @@ def main():
     sv_mtime = state.get("sv_mtime", 0)
     sent_ids = set(state.get("passages_envoyes", []))
     log("Browz Forever — client pont %s. Dossier : %s" % ("(MODE TEST)" if test else "", wow))
+    game = GameWatch(wow)
+    game.find()
+    game.hook()
+    start_tray()
+    STATUS["addon_last"] = latest_addon_version()
+    state["inbox_t"] = 0                 # boîte de réception à jour dès le démarrage, même jeu fermé
+    last_inbox, inbox_paused = None, False
     if not sv_path:
         log("BrowzForever.lua introuvable pour l'instant (il apparaît après un /reload avec l'addon).")
     once = "--une-fois" in sys.argv
 
     while True:
+        if STATUS["paused"]:
+            # en pause : l'addon le saura au prochain /reload (il ne se déclare plus « pont »)
+            if last_inbox is not None and not inbox_paused:
+                try:
+                    write_inbox(wow, last_inbox, state, paused=True)
+                    inbox_paused = True
+                except OSError as e:
+                    log("Inbox.lua impossible à écrire (%s)." % e)
+            WAKE.wait()
+            WAKE.clear()
+            continue
+        if inbox_paused:            # reprise : boîte de réception réécrite sans la pause
+            inbox_paused = False
+            state["inbox_t"] = 0
+        if game.seen and not STATUS["wow_ok"] and wow_ok(game.seen[1]):
+            disk = load_json(CONFIG_PATH, None)          # jeu lancé depuis le bon dossier : on le retient
+            if isinstance(disk, dict):
+                disk["wow_path"] = game.seen[1]
+                save_json(CONFIG_PATH, disk)
+                log("Dossier de WoW Forever trouvé au lancement du jeu : %s" % game.seen[1])
+        playing = game.running()
+        if playing != STATUS["game"]:
+            STATUS["game"] = playing
+            if game.available:
+                log("Jeu lancé : le client se réveille." if playing else "Jeu fermé : le client se met en veille.")
+            if playing:
+                state["inbox_t"] = 0             # demandes Discord prêtes avant l'entrée en jeu
+            tray_refresh()
         # 1) journal de chat
         found = chat.poll()
         evs = [x for k, x in found if k == "E" and x["id"] not in sent_ids]
@@ -1741,17 +2048,18 @@ def main():
         if time.time() - state.get("maj_t", 0) > 6 * 3600:   # nouvelle version ? (toutes les 6 h)
             state["maj_t"] = time.time()
             check_update(lock)
-        if not STATUS["wow_ok"] and time.time() - state.get("wow_t", 0) > 60:
-            state["wow_t"] = time.time()
+            STATUS["addon_last"] = latest_addon_version() or STATUS["addon_last"]
+        if not STATUS["wow_ok"]:
             if wow_ok(wow):
                 STATUS["wow_ok"] = True
                 log("Addon BrowzForever trouvé dans %s." % wow)
             else:
                 resolve_wow(cfg)      # trouvé : réglages enregistrés, le client redémarre (voir plus haut)
-        if not test and time.time() - state.get("inbox_t", 0) > 60:
+        if not test and (playing or not state.get("inbox_t")) and time.time() - state.get("inbox_t", 0) > 60:
             state["inbox_t"] = time.time()
             inbox = fetch_inbox(cfg, sender)
             if inbox is not None:
+                last_inbox = inbox
                 try:
                     write_inbox(wow, inbox, state)
                 except OSError as e:
@@ -1762,7 +2070,15 @@ def main():
         save_json(STATE_PATH, state)
         if once:
             break
-        time.sleep(POLL_SECONDS)
+        if playing:
+            timeout = POLL_SECONDS          # jeu lancé : on suit le journal de chat
+        else:
+            # veille : seulement la prochaine recherche de mise à jour, ou un envoi resté en attente
+            timeout = max(1, state.get("maj_t", 0) + 6 * 3600 - time.time())
+            if sender.pending:
+                timeout = min(timeout, 60)
+        WAKE.wait(timeout)
+        WAKE.clear()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,12 @@ local LINE = 200
 local MAX_OUTBOX = 300
 
 local function db() return BrowzForeverDB end
-function Bridge.IsOn() return db() and db().bridge end
+-- Companion sur ce PC : il écrit l'addon BrowzForever_Inbox (lu au chargement ou au /reload seulement).
+-- En pause, il ne transmet rien : ce PC ne se déclare plus « pont » (les autres ne comptent pas sur lui) ; ce qui
+-- est fait en jeu reste dans les sauvegardes et part à la reprise.
+function Bridge.Installed() return _G.BrowzForeverInbox ~= nil end
+function Bridge.Paused() local i = _G.BrowzForeverInbox; return i ~= nil and i.paused == true end
+function Bridge.IsOn() return db() and db().bridge and not Bridge.Paused() end
 
 -- File de chuchotements (1 par seconde pour ne pas déclencher l'anti-spam)
 local wqueue, wticker, lineSeq = {}, nil, 0
@@ -116,12 +121,12 @@ local function autoBridge()
   local inbox = _G.BrowzForeverInbox
   local age = inbox and inbox.client and inbox.t and inbox.t > 0 and (GetServerTime() - inbox.t) or nil
   if age and age < 3 * 86400 then
-    if not Bridge.IsOn() and db().bridgeAuto ~= false then
+    if not db().bridge and db().bridgeAuto ~= false then
       db().bridge, db().bridgeByAuto = true, true
       if LoggingChat then pcall(LoggingChat, true) end
       BF.Print("Client Browz détecté sur ce PC : |cff00ff00pont activé automatiquement|r (« /browz pont off » pour le couper).")
     end
-  elseif db().bridgeByAuto and Bridge.IsOn() and (not age or age > 7 * 86400) then
+  elseif db().bridgeByAuto and db().bridge and (not age or age > 7 * 86400) then
     db().bridge, db().bridgeByAuto = false, nil
     BF.Print("Le client Browz ne tourne plus sur ce PC depuis une semaine : pont désactivé.")
   end
@@ -129,6 +134,10 @@ end
 
 BF.OnActive(function()
   pcall(autoBridge)
+  if Bridge.Paused() then
+    BF.Print("|cffff8800Companion en pause sur ce PC|r : rien ne part sur Discord d'ici. Ce que tu fais est gardé et "
+      .. "part à la reprise (« Reprendre » dans le Companion, puis /reload).")
+  end
   C_Timer.After(1, announce)   -- « un pont arrive » : les autres renvoient ce qui ne lui est pas parvenu
   if Bridge.IsOn() and LoggingChat and not LoggingChat() then pcall(LoggingChat, true) end
 end)

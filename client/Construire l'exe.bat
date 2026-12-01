@@ -4,13 +4,13 @@ rem Browz Forever Companion : fabrique BrowzClient.exe (un seul fichier, sans fe
 rem A lancer une fois par Bellock apres chaque mise a jour du client. Il faut Python (py) sur ce PC.
 cd /d "%~dp0"
 echo Installation de PyInstaller...
-py -m pip install --user --upgrade pyinstaller pillow
+py -m pip install --user --upgrade pyinstaller pillow pystray
 if errorlevel 1 goto err
 rem icone de la banque mobile (comme l addon) et nom/version affiches par Windows
 py preparer_exe.py
 if errorlevel 1 goto err
 echo Fabrication de BrowzClient.exe...
-py -m PyInstaller --onefile --noconsole --clean --name BrowzClient --icon browz.ico --add-data "browz.ico;." --add-data "browz.png;." --version-file version_info.txt browz_client.py
+py -m PyInstaller --onefile --noconsole --clean --name BrowzClient --icon browz.ico --add-data "browz.ico;." --add-data "browz.png;." --version-file version_info.txt --hidden-import pystray._win32 browz_client.py
 if errorlevel 1 goto err
 rem le client qui tourne bloque le remplacement de l exe : on le ferme (il est relance a la fin),
 rem puis on attend qu il soit vraiment ferme et que l exe se laisse remplacer (on verifie chaque seconde, 30 fois au plus)
