@@ -13,6 +13,10 @@ Lancement :  python browz_client.py            (normal)
 import json
 import os
 import re
+# Chargé dès le départ, pas au moment de s'en servir : l'exe (PyInstaller) lit ses modules dans son propre fichier.
+# Après une mise à jour, ce fichier est déjà la nouvelle version ; charger un module à ce moment-là plantait
+# (« Error -3 while decompressing data ») et le client ne se relançait pas.
+import subprocess  # noqa: F401
 import sys
 import threading
 import time
