@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 21                             # à publier sur GitHub avec l'étiquette « client-v21 »
+CLIENT_VERSION = 22                             # à publier sur GitHub avec l'étiquette « client-v22 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
