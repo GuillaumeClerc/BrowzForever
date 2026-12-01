@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 22                             # à publier sur GitHub avec l'étiquette « client-v22 »
+CLIENT_VERSION = 23                             # à publier sur GitHub avec l'étiquette « client-v23 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -115,8 +115,55 @@ def spawn(*extra):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+WINDOW = {}          # verrou de la fenêtre Companion, gardé tant qu'elle est ouverte
+
+
+def window_lock():
+    """Une seule fenêtre Companion à la fois : verrou Windows nommé, pris pour toute la vie de la fenêtre.
+    None si une autre fenêtre l'a déjà (deux lancements en même temps : un seul gagne)."""
+    if os.name != "nt":
+        return True
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    h = k32.CreateMutexW(None, False, "Local\\" + APP_NAME.replace(" ", "") + "Fenetre")
+    if not h:
+        return True               # verrou impossible : on ouvre quand même
+    if ctypes.get_last_error() == 183:          # ERROR_ALREADY_EXISTS
+        k32.CloseHandle(h)
+        return None
+    WINDOW["lock"] = h
+    return h
+
+
+def focus_window():
+    """Remet devant la fenêtre Companion déjà ouverte. True si elle existe."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        hwnd = user32.FindWindowW("TkTopLevel", APP_NAME)
+        if not hwnd:
+            return False
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)            # SW_RESTORE : réduite -> taille normale
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
 def open_settings():
-    """Ouvre la fenêtre Browz Forever Companion à côté du client (le client continue de tourner)."""
+    """Ouvre la fenêtre Browz Forever Companion à côté du client (le client continue de tourner) ; si elle est déjà
+    ouverte, elle passe devant au lieu d'en ouvrir une autre."""
+    if focus_window():
+        return
     try:
         spawn("--config")
     except OSError as e:
@@ -339,6 +386,9 @@ def settings_window():
     from tkinter import filedialog, messagebox
 
     GREEN, RED, ORANGE, GREY = "#1e8e3e", "#c5221f", "#d97706", "#666666"
+    if window_lock() is None:      # déjà ouverte (double-clic, clics répétés) : on la remet devant
+        focus_window()
+        return
     cfg = load_json(CONFIG_PATH, None) or {"wow_path": "", "bot_url": "", "cle_guilde": ""}
     if not cfg.get("bot_url"):
         pub = published_address()
