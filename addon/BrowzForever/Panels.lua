@@ -75,16 +75,14 @@ alts:ClearAllPoints(); alts:SetPoint("TOPLEFT", altsTitle, "BOTTOMLEFT", 0, -8)
 -- État du Companion sur ce PC (en bas à gauche) : connu au chargement ou au /reload seulement
 local companionNote = liaison:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 companionNote:SetPoint("BOTTOMLEFT", 20, 16)
-companionNote:SetWidth(280); companionNote:SetJustifyH("LEFT"); companionNote:SetSpacing(2)
+companionNote:SetWidth(230); companionNote:SetJustifyH("LEFT"); companionNote:SetSpacing(2)   -- s'arrête avant les boutons
 
 local function refreshCompanion()
   local inbox = _G.BrowzForeverInbox
   if not BF.Bridge.Installed() then
-    companionNote:SetText("|cffff8800Companion non installé sur ce PC.|r Tes dépôts et demandes passent par celui "
-      .. "d'un autre membre connecté. Bouton « Lien du client » pour l'installer.")
+    companionNote:SetText("|cffff8800Companion non installé sur ce PC.|r\n« Lien du client » pour l'installer.")
   elseif BF.Bridge.Paused() then
-    companionNote:SetText("|cffff8800Companion en pause sur ce PC|r : rien ne part sur Discord d'ici. Ce que tu "
-      .. "fais est gardé et part à la reprise (« Reprendre », puis /reload).")
+    companionNote:SetText("|cffff8800Companion en pause sur ce PC.|r\nTout partira sur Discord à la reprise.")
   else
     companionNote:SetText(("|cff33ff99Companion actif sur ce PC|r |cffaaaaaa(v%s)|r"):format(tostring(inbox.client or "?")))
   end
