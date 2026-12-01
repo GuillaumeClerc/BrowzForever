@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 20                             # à publier sur GitHub avec l'étiquette « client-v20 »
+CLIENT_VERSION = 21                             # à publier sur GitHub avec l'étiquette « client-v21 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -37,12 +37,11 @@ FROZEN = getattr(sys, "frozen", False)          # True dans BrowzClient.exe (PyI
 HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 STATE_PATH = os.path.join(HERE, "etat.json")
-DEFAULT_WOW = r"C:\Program Files (x86)\World of Warcraft\_forever_"
 POLL_SECONDS = 3
 RES_DIR = getattr(sys, "_MEIPASS", HERE)       # fichiers embarqués dans l'exe (icône)
 # état du client, donné à la fenêtre des réglages (elle le demande sur le port local)
 STATUS = {"v": CLIENT_VERSION, "pid": os.getpid(), "started": int(time.time()), "ok_t": 0, "err": "", "err_t": 0,
-          "pending": 0, "bad_key": False, "bot_url": ""}
+          "pending": 0, "bad_key": False, "bot_url": "", "wow": "", "wow_ok": False}
 
 
 LOG_PATH = os.path.join(HERE, "browz_client.log")
@@ -168,7 +167,7 @@ def self_install(inst):
 def load_config():
     cfg = load_json(CONFIG_PATH, None)
     if cfg is None:
-        cfg = {"wow_path": DEFAULT_WOW, "bot_url": "", "cle_guilde": ""}
+        cfg = {"wow_path": "", "bot_url": "", "cle_guilde": ""}
         save_json(CONFIG_PATH, cfg)
         log("config.json créé : renseigne bot_url et cle_guilde (mode test possible sans).")
     if not cfg.get("bot_url"):          # nouvelle installation : l'adresse publiée par Bellock
@@ -331,7 +330,7 @@ def settings_window():
     from tkinter import filedialog, messagebox
 
     GREEN, RED, ORANGE, GREY = "#1e8e3e", "#c5221f", "#d97706", "#666666"
-    cfg = load_json(CONFIG_PATH, None) or {"wow_path": DEFAULT_WOW, "bot_url": "", "cle_guilde": ""}
+    cfg = load_json(CONFIG_PATH, None) or {"wow_path": "", "bot_url": "", "cle_guilde": ""}
     if not cfg.get("bot_url"):
         pub = published_address()
         if pub:
@@ -364,11 +363,14 @@ def settings_window():
     for i, (key, label) in enumerate((("bot_url", "Adresse du bot"), ("cle_guilde", "Clé de pont"),
                                        ("wow_path", "Dossier de WoW Forever")), start=1):
         tk.Label(root, text=label).grid(row=i, column=0, sticky="w", padx=10, pady=3)
-        v = tk.StringVar(value=cfg.get(key) or (DEFAULT_WOW if key == "wow_path" else ""))
+        v = tk.StringVar(value=cfg.get(key) or "")
         tk.Entry(root, textvariable=v, width=52, show="•" if key == "cle_guilde" else "").grid(row=i, column=1, padx=4)
         fields[key] = v
-    tk.Button(root, text="…", command=lambda: fields["wow_path"].set(
-        filedialog.askdirectory(initialdir=fields["wow_path"].get()) or fields["wow_path"].get())).grid(row=3, column=2, padx=(0, 10))
+    def pick_wow():
+        p = filedialog.askdirectory(initialdir=fields["wow_path"].get() or None)
+        if p:
+            fields["wow_path"].set(wow_fix(os.path.normpath(p)))
+    tk.Button(root, text="…", command=pick_wow).grid(row=3, column=2, padx=(0, 10))
 
     msg = tk.StringVar()
     view = {"status": None, "update": None, "restarting": False}
@@ -436,8 +438,9 @@ def settings_window():
     box = tk.LabelFrame(root, text=" État ", padx=8, pady=4)
     box.grid(row=6, columnspan=3, sticky="we", padx=10, pady=(4, 4))
     rows = {}
-    for i, key in enumerate(("client", "bot", "attente", "version")):
-        tk.Label(box, text={"client": "Client", "bot": "Bot", "attente": "En attente", "version": "Version"}[key],
+    for i, key in enumerate(("jeu", "client", "bot", "attente", "version")):
+        tk.Label(box, text={"jeu": "Jeu", "client": "Client", "bot": "Bot", "attente": "En attente",
+                            "version": "Version"}[key],
                  width=10, anchor="w").grid(row=i, column=0, sticky="w")
         lab = tk.Label(box, anchor="w", justify="left", wraplength=470)
         lab.grid(row=i, column=1, sticky="w")
@@ -508,8 +511,30 @@ def settings_window():
             else:
                 msg.set("Tu as la dernière version (%d)." % run_v)
         show("version", "v%d" % run_v, GREY)
+        if view.get("searching"):
+            show("jeu", "… recherche du dossier de WoW Forever", GREY)
+        elif wow_ok(fields["wow_path"].get().strip()):
+            show("jeu", "✔ Addon trouvé dans ce dossier", GREEN)
+        else:
+            show("jeu", "✖ " + WOW_BAD, RED)
+        if view.get("found") is not None:
+            found, view["found"] = view["found"], None
+            if found:
+                fields["wow_path"].set(found)
+                save(quiet=True)
+                msg.set("Dossier de WoW Forever trouvé tout seul et enregistré.")
         root.after(1000, refresh)
 
+    def search_wow():
+        view["found"] = find_wow(deep=True)
+        view["searching"] = False
+    if not wow_ok(fields["wow_path"].get().strip()):
+        fixed = wow_fix(fields["wow_path"].get().strip())
+        if wow_ok(fixed):
+            view["found"] = fixed
+        else:
+            view["searching"] = True
+            threading.Thread(target=search_wow, daemon=True).start()
     first = client_status()
     view["fresh"] = view["status"] = first
     if first is None and configured(cfg) and FROZEN:   # le client devrait tourner : on le démarre
@@ -765,6 +790,216 @@ def find_savedvars(wow):
         if os.path.isfile(p) and (best is None or os.path.getmtime(p) > os.path.getmtime(best)):
             best = p
     return best
+
+
+# ---------------------------------------------------------------- dossier du jeu (trouvé tout seul, rien en dur)
+# Le bon dossier est celui qui contient l'addon BrowzForever. On le cherche comme CurseForge / WowUp :
+#  1. la liste des jeux installés tenue par Battle.net (product.db, dans %ProgramData%) ;
+#  2. le dossier du jeu s'il est lancé ;
+#  3. en dernier recours, les disques (quelques niveaux de dossiers).
+ADDON_DIR = os.path.join("Interface", "AddOns", "BrowzForever")
+
+
+def wow_ok(path):
+    return bool(path) and os.path.isdir(os.path.join(path, ADDON_DIR))
+
+
+def wow_fix(path):
+    """Le dossier choisi, ou le sous-dossier qui contient l'addon (si on a pris « World of Warcraft » au lieu du
+    dossier de la version du jeu)."""
+    if not path or wow_ok(path):
+        return path
+    try:
+        subs = [e.path for e in os.scandir(path) if e.is_dir()]
+    except OSError:
+        return path
+    good = [p for p in subs if wow_ok(p)]
+    return good[0] if len(good) == 1 else path
+
+
+def _pb_fields(buf):
+    """Décode un message protobuf sans connaître son schéma : liste de (numéro, valeur)."""
+    out, i, n = [], 0, len(buf)
+
+    def varint():
+        nonlocal i
+        v = shift = 0
+        while True:
+            if i >= n or shift > 63:
+                raise ValueError("varint")
+            b = buf[i]
+            i += 1
+            v |= (b & 0x7F) << shift
+            if not b & 0x80:
+                return v
+            shift += 7
+
+    while i < n:
+        key = varint()
+        num, kind = key >> 3, key & 7
+        if num == 0:
+            raise ValueError("champ 0")
+        if kind == 0:
+            out.append((num, varint()))
+        elif kind == 1:
+            i += 8
+        elif kind == 5:
+            i += 4
+        elif kind == 2:
+            ln = varint()
+            if i + ln > n:
+                raise ValueError("longueur")
+            out.append((num, buf[i:i + ln]))
+            i += ln
+        else:
+            raise ValueError("type")
+        if i > n:
+            raise ValueError("fin")
+    return out
+
+
+def _pb_strings(buf, depth=0, out=None):
+    """Toutes les chaînes d'un message protobuf, sous-messages compris."""
+    out = [] if out is None else out
+    try:
+        fields = _pb_fields(buf)
+    except ValueError:
+        return out
+    for _, v in fields:
+        if isinstance(v, bytes) and v:
+            try:
+                out.append(v.decode("utf-8"))
+            except UnicodeDecodeError:
+                pass
+            if depth < 8:
+                _pb_strings(v, depth + 1, out)
+    return out
+
+
+def battlenet_installs():
+    """Dossiers d'installation lus dans product.db de Battle.net (chemin + dossier de chaque version du jeu)."""
+    base = os.environ.get("ProgramData") or os.environ.get("ALLUSERSPROFILE")
+    if not base:
+        return []
+    try:
+        with open(os.path.join(base, "Battle.net", "Agent", "product.db"), "rb") as f:
+            data = f.read()
+    except OSError:
+        return []
+    strings = _pb_strings(data)
+    roots = [s for s in strings if re.match(r"^[A-Za-z]:[\\/]", s) and "\n" not in s]
+    flavors = [s for s in strings if re.match(r"^_[a-z0-9]+_$", s)]
+    out = []
+    for r in dict.fromkeys(roots):
+        for p in [os.path.normpath(os.path.join(r, fl)) for fl in dict.fromkeys(flavors)] + [os.path.normpath(r)]:
+            if p not in out:
+                out.append(p)
+    return out
+
+
+def running_dirs():
+    """Dossiers des programmes lancés (le jeu, s'il tourne)."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                   ctypes.POINTER(wintypes.DWORD))
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        pids = (wintypes.DWORD * 8192)()
+        got = wintypes.DWORD()
+        if not psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(got)):
+            return []
+        out = []
+        for pid in pids[:got.value // ctypes.sizeof(wintypes.DWORD)]:
+            h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                continue
+            try:
+                buf, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                    d = os.path.dirname(buf.value)
+                    if d and d not in out:
+                        out.append(d)
+            finally:
+                k32.CloseHandle(h)
+        return out
+    except (OSError, AttributeError, ValueError):
+        return []
+
+
+def disk_dirs(depth=5):
+    """Dernier recours : dossiers des disques fixes, du moins profond au plus profond (sans Windows ni AppData)."""
+    if os.name != "nt":
+        return
+    import collections
+    import ctypes
+    import string
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    skip = {"windows", "appdata", "$recycle.bin", "system volume information", "programdata"}
+    for i, letter in enumerate(string.ascii_uppercase):
+        root = letter + ":\\"
+        if not mask & (1 << i) or ctypes.windll.kernel32.GetDriveTypeW(root) != 3:   # 3 = disque fixe
+            continue
+        todo = collections.deque([(root, 0)])
+        while todo:
+            path, d = todo.popleft()
+            yield path
+            if d >= depth:
+                continue
+            try:
+                with os.scandir(path) as it:
+                    for e in it:
+                        if e.name.lower() not in skip and not e.name.startswith((".", "$")) \
+                                and e.is_dir(follow_symlinks=False):
+                            todo.append((e.path, d + 1))
+            except OSError:
+                pass
+
+
+def find_wow(deep=False):
+    """Le dossier du jeu qui contient l'addon, ou "" ; deep : fouille aussi les disques (plus long)."""
+    def best(paths):
+        good = [p for p in paths if wow_ok(p)]
+        # plusieurs versions du jeu avec l'addon : celle dont les sauvegardes de l'addon sont les plus récentes
+        good.sort(key=lambda p: os.path.getmtime(find_savedvars(p)) if find_savedvars(p) else 0, reverse=True)
+        return good[0] if good else ""
+
+    found = best(battlenet_installs())
+    if not found:
+        found = best(running_dirs() + [os.path.dirname(d) for d in running_dirs()])
+    if not found and deep:
+        for p in disk_dirs():
+            if wow_ok(p):
+                found = p
+                break
+    return found
+
+
+def resolve_wow(cfg, deep=False):
+    """Dossier du jeu des réglages ; s'il ne contient pas l'addon, on le cherche et on enregistre ce qu'on trouve."""
+    wow = (cfg.get("wow_path") or "").strip()
+    if wow_ok(wow):
+        return wow
+    fixed = wow_fix(wow)
+    found = fixed if wow_ok(fixed) else find_wow(deep)
+    if found:
+        cfg["wow_path"] = found
+        disk = load_json(CONFIG_PATH, None)
+        if isinstance(disk, dict):
+            disk["wow_path"] = found
+            save_json(CONFIG_PATH, disk)
+        log("Dossier de WoW Forever trouvé tout seul : %s" % found)
+        return found
+    return wow
+
+
+WOW_BAD = ("Dossier de WoW Forever incorrect : %s introuvable. Ouvre le Companion, clique « … » et choisis le "
+           "dossier de la version du jeu où l'addon est installé." % ADDON_DIR)
 
 
 def read_savedvars(path):
@@ -1353,7 +1588,10 @@ def main():
     if "--depuis-debut" in sys.argv:
         state.pop("chatlog_offset", None)
         state["lire_journal_depuis_debut"] = True
-    wow = cfg.get("wow_path") or DEFAULT_WOW
+    wow = resolve_wow(cfg, deep=True)
+    STATUS["wow"], STATUS["wow_ok"] = wow, wow_ok(wow)
+    if not STATUS["wow_ok"]:
+        log(WOW_BAD + " (dossier actuel : %s)" % (wow or "aucun"))
     chat = ChatTail(os.path.join(wow, "Logs", "WoWChatLog.txt"), state)
     sender = Sender(cfg, state, test)
     STATUS["bot_url"] = cfg.get("bot_url") or ""
@@ -1485,7 +1723,7 @@ def main():
                     sender.fails, sender.bad_key = 0, False
                     STATUS.update(err="", err_t=0, ok_t=0, bad_key=False)
                     state["inbox_t"] = 0          # on vérifie tout de suite que le bot répond
-                if (cfg.get("wow_path") or DEFAULT_WOW) != wow:
+                if (cfg.get("wow_path") or "") != wow:
                     save_json(STATE_PATH, state)
                     restart_self(lock, "Dossier de WoW modifié : redémarrage du client.")
         sender.flush()
@@ -1503,6 +1741,13 @@ def main():
         if time.time() - state.get("maj_t", 0) > 6 * 3600:   # nouvelle version ? (toutes les 6 h)
             state["maj_t"] = time.time()
             check_update(lock)
+        if not STATUS["wow_ok"] and time.time() - state.get("wow_t", 0) > 60:
+            state["wow_t"] = time.time()
+            if wow_ok(wow):
+                STATUS["wow_ok"] = True
+                log("Addon BrowzForever trouvé dans %s." % wow)
+            else:
+                resolve_wow(cfg)      # trouvé : réglages enregistrés, le client redémarre (voir plus haut)
         if not test and time.time() - state.get("inbox_t", 0) > 60:
             state["inbox_t"] = time.time()
             inbox = fetch_inbox(cfg, sender)
