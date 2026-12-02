@@ -13,6 +13,9 @@ BF.Sort = Sort
 local SLOTS = MAX_GUILDBANK_SLOTS_PER_TAB or 98
 local ROWS = 7                                   -- le coffre affiche les cases par colonnes de 7
 local COLS = math.floor(SLOTS / ROWS)
+-- Marge après la confirmation du coffre : exception à « pas d'attente fixe ». Testé le 03/12 sans marge (dès que les
+-- cases sont déverrouillées) : 38 déplacements refusés sur 99. Le serveur n'envoie aucun signal « prêt ».
+local STEP = 0.35
 
 -- Types d'onglet ---------------------------------------------------------------------------------
 local FILTERS = {
@@ -372,7 +375,7 @@ BF.Bank.OnClosed(function() if job then stop("Rangement arrêté : coffre fermé
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("GUILDBANKBAGSLOTS_CHANGED")
 pcall(ev.RegisterEvent, ev, "GUILDBANK_ITEM_LOCK_CHANGED")
--- pas suivant dès que le coffre a confirmé le déplacement ET libéré les deux cases (plus d'attente fixe)
+-- pas suivant quand le coffre a confirmé le déplacement ET libéré les deux cases, plus la marge STEP
 ev:SetScript("OnEvent", function(_, e)
   if not (job and job.waiting) then return end
   if e == "GUILDBANKBAGSLOTS_CHANGED" then job.changed = true end
@@ -380,7 +383,7 @@ ev:SetScript("OnEvent", function(_, e)
   job.waiting = false
   if job.timeout then job.timeout:Cancel(); job.timeout = nil end
   local me = job
-  C_Timer.After(0, function() if job == me then step() end end)   -- hors de l'événement
+  C_Timer.After(STEP, function() if job == me then step() end end)
 end)
 
 -- Bouton sur la fenêtre du coffre ------------------------------------------------------------------
