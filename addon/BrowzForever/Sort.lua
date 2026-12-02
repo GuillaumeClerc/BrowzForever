@@ -13,7 +13,6 @@ BF.Sort = Sort
 local SLOTS = MAX_GUILDBANK_SLOTS_PER_TAB or 98
 local ROWS = 7                                   -- le coffre affiche les cases par colonnes de 7
 local COLS = math.floor(SLOTS / ROWS)
-local STEP = 0.35                                -- marge après la confirmation du coffre
 
 -- Types d'onglet ---------------------------------------------------------------------------------
 local FILTERS = {
@@ -142,6 +141,15 @@ local function move(fromTab, fromSlot, toTab, toSlot)
   if toTab ~= fromTab then show(toTab) end
   PickupGuildBankItem(toTab, toSlot)
   job.moves = job.moves + 1
+  job.locks, job.changed = { { fromTab, fromSlot }, { toTab, toSlot } }, false
+end
+
+-- Les deux cases du dernier déplacement sont-elles libérées par le coffre ? (3e valeur de GetGuildBankItemInfo)
+local function unlocked()
+  for _, l in ipairs(job.locks or {}) do
+    if select(3, GetGuildBankItemInfo(l[1], l[2])) then return false end
+  end
+  return true
 end
 
 -- 1) objets à envoyer dans l'onglet de leur type
@@ -221,15 +229,34 @@ end
 -- 3) mise en ordre, en ne posant JAMAIS un objet sur une case occupée (le coffre ne fait pas d'échange fiable) :
 --    si la case voulue est prise par un autre objet, on déplace d'abord cet objet vers une case vide « libre »
 --    (qui doit rester vide, ou dont le contenu voulu n'est pas encore là), puis on pose le bon objet.
+--    Plus rapide (03/12) : d'abord, tout objet mal placé dont la case voulue est VIDE y va directement (un seul
+--    déplacement, définitif) ; on ne libère une case (détour par une case vide) que quand il ne reste que des
+--    « boucles » d'objets qui se prennent la place, une fois par boucle. Les piles d'un même objet sont
+--    interchangeables : leur ordre entre elles n'est plus corrigé.
 local function stepOrder(tab)
   local slots = readTab(tab)
   local want = desired(slots)
-  local function same(it, w) return it and w and it.id == w.id and it.count == w.count end
+  local function same(it, w) return it and w and it.id == w.id end
   local function emptySlot(except)
     -- d'abord une case qui doit rester vide, en partant de la fin ; sinon n'importe quelle case vide
     for u = SLOTS, 1, -1 do if u ~= except and not slots[u] and not want[u] then return u end end
     for u = SLOTS, 1, -1 do if u ~= except and not slots[u] then return u end end
   end
+  -- 1) déplacements directs vers une case voulue et vide
+  for d = 1, SLOTS do
+    local w = want[d]
+    if w and not slots[d] and not job.skip[tab .. ":" .. d] then
+      for s = 1, SLOTS do
+        local it = slots[s]
+        if s ~= d and same(it, w) and not same(it, want[s]) then
+          job.check = { tab = tab, slot = d, id = it.id, count = it.count, kind = "ordre", target = d }
+          move(tab, s, tab, d)
+          return true
+        end
+      end
+    end
+  end
+  -- 2) plus que des boucles : on libère la première case mal occupée
   for t = 1, SLOTS do
     local w, occ = want[t], slots[t]
     if w and not same(occ, w) and not job.skip[tab .. ":" .. t] then
@@ -344,12 +371,16 @@ BF.Bank.OnClosed(function() if job then stop("Rangement arrêté : coffre fermé
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("GUILDBANKBAGSLOTS_CHANGED")
-ev:SetScript("OnEvent", function()
+pcall(ev.RegisterEvent, ev, "GUILDBANK_ITEM_LOCK_CHANGED")
+-- pas suivant dès que le coffre a confirmé le déplacement ET libéré les deux cases (plus d'attente fixe)
+ev:SetScript("OnEvent", function(_, e)
   if not (job and job.waiting) then return end
+  if e == "GUILDBANKBAGSLOTS_CHANGED" then job.changed = true end
+  if not (job.changed and unlocked()) then return end
   job.waiting = false
   if job.timeout then job.timeout:Cancel(); job.timeout = nil end
   local me = job
-  C_Timer.After(STEP, function() if job == me then step() end end)   -- petite marge : le coffre refuse les clics trop rapides
+  C_Timer.After(0, function() if job == me then step() end end)   -- hors de l'événement
 end)
 
 -- Bouton sur la fenêtre du coffre ------------------------------------------------------------------
