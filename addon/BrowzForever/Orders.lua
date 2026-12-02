@@ -56,7 +56,7 @@ end
 local SLOT_NAMES = { [1] = "Tête", [3] = "Épaules", [5] = "Torse", [6] = "Taille", [7] = "Jambes", [8] = "Pieds",
   [9] = "Poignets", [10] = "Mains", [15] = "Dos", [16] = "Main droite", [17] = "Main gauche" }
 local ENCHANT_SLOTS = { 1, 3, 15, 5, 9, 10, 6, 7, 8, 16, 17 }
-Ord.SLOT_NAMES = SLOT_NAMES
+Ord.SLOT_NAMES, Ord.ENCHANT_SLOTS = SLOT_NAMES, ENCHANT_SLOTS
 local SLOT_WORDS = { { "bracelet", 9 }, { "brassard", 9 }, { "poignet", 9 }, { "botte", 8 }, { "pied", 8 },
   { "gant", 10 }, { "main", 10 }, { "cape", 15 }, { "dos", 15 }, { "plastron", 5 }, { "torse", 5 }, { "bouclier", 17 },
   { "arme", 16 }, { "jambe", 7 }, { "tête", 1 }, { "epaule", 3 }, { "épaule", 3 } }
@@ -155,6 +155,7 @@ end
 
 -- Nom affiché : le titre perso s'il y en a un, sinon la recette (Ord.RecipeLabel : toujours la recette)
 function Ord.Name(o)
+  if o.title and Ord.GroupOf(o) then return o.title .. " : " .. Ord.RecipeLabel(o) end   -- ligne d'une commande groupée
   if o.title then return o.title end
   return Ord.RecipeLabel(o)
 end
@@ -299,6 +300,28 @@ function Ord.Create(prof, recipe, qty, why, piece, title)
   changed()
   BF.Print(("Commande publiée : « %s ». Les artisans de la guilde la voient dans l'onglet Craft."):format(Ord.Name(o)))
   return o
+end
+
+-- Commande groupée (panier) : une commande par ligne, liées par l'identifiant « Nom-g<heure>-<ligne> ».
+-- Pas de champ en plus : le Companion et les anciennes versions ne gardent que les 15 champs du message O ;
+-- pour elles, ce sont des commandes séparées (avec le titre du groupe).
+function Ord.GroupOf(o)
+  local key, line = tostring(o and o.id or ""):match("^(.+%-g%d+)%-(%d+)$")
+  return key, tonumber(line)
+end
+function Ord.CreateGroup(lines, why, title)
+  if #lines == 0 then return end
+  local now = GetServerTime()
+  title = title ~= "" and title or nil
+  for i, l in ipairs(lines) do
+    local o = { id = ("%s-g%d-%d"):format(me(), now, i), who = me(), t = now, prof = l.prof, recipe = l.recipe,
+      qty = math.max(1, l.qty or 1), why = why, status = "ouverte", fee = 0, upd = now, piece = l.piece, title = title }
+    db()[o.id] = o
+    publish(o)
+  end
+  changed()
+  BF.Print(("Commande groupée publiée : « %s » (%d lignes). Les artisans de la guilde la voient dans l'onglet Craft.")
+    :format(title or "sans titre", #lines))
 end
 
 function Ord.Take(o, fee)
@@ -495,7 +518,7 @@ nw.why:SetWidth(NW_W - 48)
 nw.why.count = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); nw.why.count:SetPoint("BOTTOMRIGHT", -6, 4)
 box:EnableMouse(true); box:SetScript("OnMouseDown", function() nw.why:SetFocus() end)
 
-local send = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); send:SetSize(130, 24)
+local send = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); send:SetSize(120, 24)
 send:SetPoint("BOTTOMRIGHT", -14, 12); send:SetText("Publier la demande")
 -- « Effacer » : vide l'explication
 local clearBtn = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); clearBtn:SetSize(70, 24)
@@ -503,9 +526,9 @@ clearBtn:SetPoint("BOTTOMLEFT", 14, 12); clearBtn:SetText("Effacer")
 clearBtn:SetScript("OnClick", function()
   nw.why:SetText(""); nw.why:SetFocus()
 end)
-local cancel = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); cancel:SetSize(90, 24)
-cancel:SetPoint("RIGHT", send, "LEFT", -8, 0); cancel:SetText(CANCEL or "Annuler")
-cancel:SetScript("OnClick", function() nw:Hide() end)
+-- « Au panier » : la ligne rejoint le panier (commande groupée, Basket.lua) ; fermer = la croix ou Échap
+local toBasket = CreateFrame("Button", nil, nw, "UIPanelButtonTemplate"); toBasket:SetSize(110, 24)
+toBasket:SetPoint("RIGHT", send, "LEFT", -6, 0); toBasket:SetText("Au panier")
 
 local function itemName(id)
   local n = C_Item.GetItemInfo(id)
@@ -566,6 +589,16 @@ send:SetScript("OnClick", function()
     end)())
   nw:Hide()
   if Ord.ShowOrders then Ord.ShowOrders() end
+end)
+toBasket:SetScript("OnClick", function()
+  if nw.prof == 333 and not (nw.pick and nw.pick.item) then
+    BF.Print("Choisis la pièce à enchanter (portée ou dans tes sacs)."); return
+  end
+  if not Ord.AddToBasket then return end
+  local why = strtrim(((nw.why:GetText() or ""):gsub("[\r\n]+", " ")))
+  Ord.AddToBasket({ prof = nw.prof, recipe = nw.recipe, qty = nw.prof == 333 and 1 or (tonumber(nw.qty:GetText()) or 1),
+    piece = nw.prof == 333 and nw.piece or nil }, why)
+  nw:Hide()
 end)
 
 function Ord.OpenNew(prof, recipe)
@@ -906,6 +939,10 @@ local trackBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
 trackBtn:SetSize(130, 20); trackBtn:SetPoint("RIGHT", histBtn, "LEFT", -6, 0); trackBtn:SetText("Suivi composants")
 trackBtn:SetScript("OnClick", function() if BF.ToggleTracker then BF.ToggleTracker() end end)
 title:SetPoint("RIGHT", trackBtn, "LEFT", -8, 0)   -- le titre s'arrête avant les boutons
+-- panier (commande groupée, Basket.lua) : sous la liste
+local basketBtn = CreateFrame("Button", nil, view, "UIPanelButtonTemplate")
+basketBtn:SetSize(130, 22); basketBtn:SetPoint("BOTTOMLEFT", 20, 14)
+basketBtn:SetScript("OnClick", function() if Ord.OpenBasket then Ord.OpenBasket() end end)
 
 local function setButton(b, text, fn)
   if text then b:SetText(text); b:SetScript("OnClick", fn); b:Show() else b:Hide() end
@@ -981,6 +1018,8 @@ local function refresh()
   local nHist = #Ord.List(function(x) return FINAL[x.status] and (x.who == me() or x.crafter == me() or BF.IsOfficer())
     and GetServerTime() - (x.upd or 0) < 30 * DAY end)
   histBtn:SetText(history and "En cours" or ("Historique (%d)"):format(nHist))
+  local nb = #((BrowzForeverDB.basket or {}).lines or {})
+  basketBtn:SetText(nb > 0 and ("Panier (%d)"):format(nb) or "Panier")
   title:SetText(history and "Historique" or "Commandes de craft")
   if #list == 0 then hint:SetText(history and "Rien de terminé ces 30 derniers jours." or "Aucune commande en cours.")
   else hint:SetText(history and "Livrées et annulées, 30 derniers jours (clic : détail)" or "Ouvertes et en cours (clic : détail)") end

@@ -18,6 +18,7 @@ Sort.lua
 RecipeData.lua
 Crafts.lua
 Orders.lua
+Basket.lua
 Suivi.lua
 Talents.lua
 Profile.lua
