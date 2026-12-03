@@ -25,7 +25,7 @@ import urllib.parse
 import urllib.request
 
 APP_NAME = "Browz Forever Companion"
-CLIENT_VERSION = 23                             # à publier sur GitHub avec l'étiquette « client-v23 »
+CLIENT_VERSION = 24                             # à publier sur GitHub avec l'étiquette « client-v24 »
 UPDATE_URL = "https://api.github.com/repos/GuillaumeClerc/BrowzForever/releases?per_page=20"
 # Clé publique de signature des versions (la clé privée reste chez Bellock, voir signer.py) : une mise à jour n'est
 # installée que si BrowzClient.exe.sig correspond. RSA 3072, PKCS#1 v1.5, SHA-256.
@@ -1354,7 +1354,15 @@ def parse_event(s):
 
 
 def parse_card(s):
-    """Fiche de personnage de l'addon : 1^nom^classe^niveau^grade^rôle^spé^discord^t^métiers^ilvl^équipement^rerolls"""
+    """Fiche de personnage de l'addon : 1^nom^classe^niveau^grade^rôle^spé^discord^t^métiers^ilvl^équipement^rerolls
+    (None si la fiche est abîmée)"""
+    try:
+        return _parse_card(s)
+    except (ValueError, IndexError):
+        return None
+
+
+def _parse_card(s):
     f = s.split("^")
     if len(f) < 13 or f[0] != "1":
         return None
@@ -1515,7 +1523,8 @@ class ChatTail:
         self.state = state
         # morceaux en attente, gardés dans etat.json : un redémarrage du client au milieu d'un
         # envoi ne perd plus le message (les lignes déjà lues ne sont pas relues)
-        self.parts = {tuple(k.split("|", 1)): {"n": v["n"], "got": {int(i): d for i, d in v["got"].items()}}
+        self.parts = {tuple(k.split("|", 1)): {"n": v["n"], "t": v.get("t"),
+                                                "got": {int(i): d for i, d in v["got"].items()}}
                       for k, v in state.get("morceaux", {}).items()}
         self.seen = set(state.get("vus", []))
 
@@ -1554,43 +1563,64 @@ class ChatTail:
             if len(fields) < 6:
                 continue
             _, kind, seq, i, n, payload = fields
-            k = "%s|%s|%s|%s" % (kind, seq, i, payload[:40])
+            try:
+                i, n = int(i), int(n)
+            except ValueError:
+                continue
+            # l'heure de la ligne fait partie de la clé : après un /reload, l'addon renumérote ses messages, et une
+            # ligne nouvelle qui commence comme une ancienne n'est plus prise pour un doublon
+            k = "%s|%s|%s|%s|%s" % (m.group(1), kind, seq, i, payload[:40])
             if k in self.seen:
                 continue
             self.seen.add(k)
-            p = self.parts.setdefault((kind, seq), {"n": int(n), "got": {}})
-            p["got"][int(i)] = payload
-            if len(p["got"]) >= p["n"]:
+            t = line_time(m.group(1))
+            p = self.parts.get((kind, seq))
+            # morceaux d'un AUTRE message au même numéro (envoi resté incomplet, /reload entre-temps) : nombre de
+            # morceaux différent, morceau déjà reçu, ou trop éloigné dans le temps → on repart de zéro
+            if p and (p["n"] != n or i in p["got"]
+                      or (t is not None and p.get("t") is not None and abs(t - p["t"]) > 60 + 2 * n)):
+                p = None
+            if p is None:
+                p = self.parts[(kind, seq)] = {"n": n, "t": t, "got": {}}
+            p["got"][i] = payload
+            if all(j in p["got"] for j in range(1, n + 1)):
                 del self.parts[(kind, seq)]
-                full = "".join(p["got"][j] for j in range(1, p["n"] + 1))
-                if kind == "E":
-                    ev = parse_event(full)
-                    if ev:
-                        out.append(("E", ev))
-                elif kind == "C":
-                    card = parse_card(full)
-                    if card:
-                        out.append(("C", card))
-                elif kind == "R":
-                    req = parse_request(full)
-                    if req:
-                        out.append(("R", req))
-                elif kind == "T":
-                    lay = parse_layout(full)
-                    if lay:
-                        out.append(("T", lay))
-                elif kind == "O":
-                    order = parse_order(full)
-                    if order:
-                        out.append(("O", order))
-                elif kind == "W":
-                    cr = parse_crafter(full)
-                    if cr:
-                        out.append(("W", cr))
+                full = "".join(p["got"][j] for j in range(1, n + 1))
+                try:
+                    found = parse_line(kind, full)
+                except Exception as err:     # un message abîmé ne doit jamais arrêter le client
+                    log("Message %s illisible, ignoré : %s" % (kind, err))
+                    found = None
+                if found:
+                    out.append(found)
         self.state["vus"] = list(self.seen)[-500:]
-        self.state["morceaux"] = {"%s|%s" % k: {"n": v["n"], "got": {str(i): d for i, d in v["got"].items()}}
+        self.state["morceaux"] = {"%s|%s" % k: {"n": v["n"], "t": v.get("t"),
+                                                "got": {str(i): d for i, d in v["got"].items()}}
                                   for k, v in list(self.parts.items())[-50:]}
         return out
+
+
+PARSERS = {}   # rempli après la définition des fonctions de lecture (voir plus bas)
+
+
+def parse_line(kind, full):
+    """Message complet du pont → (type, données), ou None (type inconnu ou message abîmé)."""
+    fn = PARSERS.get(kind)
+    data = fn(full) if fn else None
+    return (kind, data) if data else None
+
+
+def line_time(stamp):
+    """« 12/3 23:31:55.746 » → secondes (pour comparer deux lignes proches ; l'année n'est pas dans le journal)."""
+    mt = re.match(r"^(\d+)/(\d+) (\d+):(\d+):(\d+)", stamp or "")
+    if not mt:
+        return None
+    mo, d, h, mi, se = (int(x) for x in mt.groups())
+    return (((mo * 31 + d) * 24 + h) * 60 + mi) * 60 + se
+
+
+PARSERS.update({"E": parse_event, "C": parse_card, "R": parse_request, "T": parse_layout, "O": parse_order,
+                "W": parse_crafter})
 
 
 # ---------------------------------------------------------------- envoi au bot
