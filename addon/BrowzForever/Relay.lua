@@ -137,16 +137,17 @@ local function onList(i, body, reply)
   local theirs = {}
   for k, v in (body or ""):gmatch("([^,=]+)=(%d+)") do theirs[k] = tonumber(v) end
   local mine = lists()[i]
-  local want, give = {}, 0
+  local want = {}
   local cleaned = {}
   for k, e in pairs(mine) do cleaned[clean(k)] = e end
   for k, v in pairs(theirs) do
     local e = cleaned[k]
     if not e or e.v < v then want[#want + 1] = k end
   end
-  -- ce que j'ai de plus récent ou en plus : je le renvoie à toute la guilde (copie relayée)
+  -- ce que j'ai de plus récent ou en plus : je le renvoie à toute la guilde (copie relayée), sans limite — la file
+  -- prioritaire (Sync.lua) fait passer les commandes et demandes avant ces copies
   for k, e in pairs(cleaned) do
-    if (theirs[k] or -1) < e.v and give < 40 then BF.Send("Z" .. KIND[i], e.data()); give = give + 1 end
+    if (theirs[k] or -1) < e.v then BF.Send("Z" .. KIND[i], e.data()) end
   end
   if #want > 0 then reply(i, table.concat(want, ",")) end
 end

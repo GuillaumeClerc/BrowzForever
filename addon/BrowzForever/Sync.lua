@@ -32,10 +32,15 @@ local whispered = {}   -- [nom] = GetTime() du dernier envoi privé
 -- Aucun délai fixe : on envoie à chaque image dès que le budget le permet.
 local MAX_CPS, BURST, OVERHEAD = 800, 4000, 40
 local avail, lastT = 0, GetTime()   -- le budget se remplit aussi pendant que la file est vide
-local THROTTLED = {}
+local THROTTLED, BROKEN = {}, {}
 if Enum and Enum.SendAddonMessageResult then
-  THROTTLED[Enum.SendAddonMessageResult.AddonMessageThrottle or -1] = true
-  THROTTLED[Enum.SendAddonMessageResult.ChannelThrottle or -1] = true
+  local R = Enum.SendAddonMessageResult
+  THROTTLED[R.AddonMessageThrottle or -1] = true
+  THROTTLED[R.ChannelThrottle or -1] = true
+  -- refus définitifs (message mal formé : bogue de l'addon) — les réessayer ne servirait à rien
+  for _, k in ipairs({ "InvalidPrefix", "InvalidMessage", "InvalidChatType", "TargetRequired" }) do
+    if R[k] then BROKEN[R[k]] = k end
+  end
 end
 
 local driver = CreateFrame("Frame")
@@ -54,13 +59,16 @@ driver:SetScript("OnUpdate", function(self)
     local res = C_ChatInfo.SendAddonMessage(PREFIX, item.msg, item.channel or "GUILD", item.target)
     if THROTTLED[res] then return end                 -- le jeu dit « trop vite » : on réessaie à l'image suivante
     avail = avail - size
-    if isOk(res) then
-      table.remove(q, 1)
-    else
-      -- autre refus (juste après la connexion, par exemple) : on réessaie au rythme du budget, puis on abandonne
-      item.tries = (item.tries or 0) + 1
-      if item.tries > 40 then table.remove(q, 1) end
-      return
+    table.remove(q, 1)
+    if not isOk(res) then
+      if BROKEN[res] then
+        BF.Debug("Message d'addon refusé (" .. BROKEN[res] .. ") : " .. item.msg:sub(1, 40))
+      else
+        -- autre refus (juste après la connexion, par exemple) : rien n'est perdu, il repasse en fin de sa file
+        -- pour ne pas bloquer les suivants, et repart au rythme du budget
+        q[#q + 1] = item
+        return
+      end
     end
   end
 end)
