@@ -334,6 +334,7 @@ BF.OnActive(function()
     local m = Bank.Get()
     -- heure de ma photo de la banque ; puis l'empreinte de ce que je connais (demandes, commandes, recettes, fiches)
     local rel = BF.Relay and BF.Relay.Hashes() or { "", "", "", "" }
-    BF.Send("H", tostring(m and m.time or 0) .. ";" .. table.concat(rel, ";") .. ";" .. (BF.Bridge.IsOn() and "pont" or ""))
+    BF.Send("H", tostring(m and m.time or 0) .. ";" .. table.concat(rel, ";") .. ";" .. (BF.Bridge.IsOn() and "pont" or "")
+      .. ";g")   -- « g » : je sais faire la synchronisation par le canal de guilde (Relay.lua)
   end)
 end)

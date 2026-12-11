@@ -3,7 +3,11 @@ local _, BF = ...
 
 local PREFIX = "BrowzF"
 local CHUNK = 220
-local queue = {}
+-- Deux files : 1 = urgent (commandes, demandes, coffre…), 2 = synchronisation (H, X, G, Y, copies relayées Z…).
+-- La synchronisation passe toujours après : une grosse mise à jour d'un arrivant ne retarde plus une commande.
+local queues = { {}, {} }
+local LOW = { H = true, X = true, G = true, Y = true, XG = true, GG = true }
+local function prio(kind) return (LOW[kind] or kind:sub(1, 1) == "Z") and 2 or 1 end
 local handlers = {}
 local partial = {}   -- [sender..id] = { n=, got=, parts={}, t= }
 local seq = 0
@@ -22,19 +26,44 @@ end
 local function bare(name) return (tostring(name or ""):gsub("%-.*$", "")) end
 local whispered = {}   -- [nom] = GetTime() du dernier envoi privé
 
-local ticker
-local function pump()
-  local item = queue[1]
-  if not item then ticker:Cancel(); ticker = nil; return end
-  local res = C_ChatInfo.SendAddonMessage(PREFIX, item.msg, item.channel or "GUILD", item.target)
-  if item.channel == "WHISPER" and item.target then whispered[bare(item.target)] = GetTime() end
-  if isOk(res) then
-    table.remove(queue, 1)
-  else
-    item.tries = (item.tries or 0) + 1
-    if item.tries > 40 then table.remove(queue, 1) end -- abandon après ~20 s de refus
-  end
+-- Débit : WoW ne dit pas combien on peut envoyer, et le serveur déconnecte au-delà d'environ 32 Ko en attente.
+-- On reprend la méthode et les réglages de ChatThrottleLib (bibliothèque de référence des addons, Ace) : un budget de
+-- caractères qui se remplit avec le temps (MAX_CPS par seconde, BURST au plus), plus le refus « trop vite » du jeu.
+-- Aucun délai fixe : on envoie à chaque image dès que le budget le permet.
+local MAX_CPS, BURST, OVERHEAD = 800, 4000, 40
+local avail, lastT = 0, GetTime()   -- le budget se remplit aussi pendant que la file est vide
+local THROTTLED = {}
+if Enum and Enum.SendAddonMessageResult then
+  THROTTLED[Enum.SendAddonMessageResult.AddonMessageThrottle or -1] = true
+  THROTTLED[Enum.SendAddonMessageResult.ChannelThrottle or -1] = true
 end
+
+local driver = CreateFrame("Frame")
+driver:Hide()
+driver:SetScript("OnUpdate", function(self)
+  local now = GetTime()
+  avail = math.min(BURST, avail + MAX_CPS * (now - lastT))
+  lastT = now
+  while true do
+    local q = queues[1][1] and queues[1] or queues[2]
+    local item = q[1]
+    if not item then self:Hide(); return end
+    local size = #item.msg + #PREFIX + OVERHEAD
+    if avail < size then return end
+    if item.channel == "WHISPER" and item.target then whispered[bare(item.target)] = now end   -- avant : l'erreur peut revenir tout de suite
+    local res = C_ChatInfo.SendAddonMessage(PREFIX, item.msg, item.channel or "GUILD", item.target)
+    if THROTTLED[res] then return end                 -- le jeu dit « trop vite » : on réessaie à l'image suivante
+    avail = avail - size
+    if isOk(res) then
+      table.remove(q, 1)
+    else
+      -- autre refus (juste après la connexion, par exemple) : on réessaie au rythme du budget, puis on abandonne
+      item.tries = (item.tries or 0) + 1
+      if item.tries > 40 then table.remove(q, 1) end
+      return
+    end
+  end
+end)
 
 -- « Aucun joueur nommé '…' ne joue actuellement » : le destinataire s'est déconnecté. On retire de la file tout ce
 -- qui lui était destiné (sinon un message d'erreur par morceau restant) et on cache ce message dû à l'addon.
@@ -50,9 +79,11 @@ local function offlineTarget(msg)
   return t and GetTime() - t < 30 and who or nil   -- seulement juste après un envoi de l'addon
 end
 local function dropTarget(who)
-  for i = #queue, 1, -1 do
-    local it = queue[i]
-    if it.channel == "WHISPER" and bare(it.target) == who then table.remove(queue, i) end
+  for _, q in ipairs(queues) do
+    for i = #q, 1, -1 do
+      local it = q[i]
+      if it.channel == "WHISPER" and bare(it.target) == who then table.remove(q, i) end
+    end
   end
 end
 if notFound then
@@ -73,14 +104,15 @@ function BF.Send(kind, data, channel, target)
   seq = (seq + 1) % 100000
   local id = tostring(GetServerTime() % 100000) .. "." .. seq
   local n = math.max(1, math.ceil(#data / CHUNK))
+  local q = queues[prio(kind)]
   for i = 1, n do
     local part = data:sub((i - 1) * CHUNK + 1, i * CHUNK)
-    queue[#queue + 1] = { msg = kind .. "~" .. id .. "~" .. i .. "~" .. n .. "~" .. part, channel = channel, target = target }
+    q[#q + 1] = { msg = kind .. "~" .. id .. "~" .. i .. "~" .. n .. "~" .. part, channel = channel, target = target }
   end
-  if not ticker then ticker = C_Timer.NewTicker(0.5, pump) end
+  driver:Show()
 end
 
-function BF.QueueSize() return #queue end
+function BF.QueueSize() return #queues[1] + #queues[2] end
 
 -- Traite un message comme s'il venait d'un autre membre (copies du bot lues dans la boîte de réception)
 function BF.Dispatch(kind, data, sender)

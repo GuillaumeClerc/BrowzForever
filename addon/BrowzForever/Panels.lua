@@ -243,7 +243,7 @@ BF.commands["craft"] = function() BF.OpenMain("craft") end
 BF.commands["liaison"] = function() BF.OpenMain("liaison") end
 BF.commands["aide"] = function()
   BF.Print("|cffffd100/browz|r : ouvrir/fermer la fenêtre · |cffffd100/browz bdg|r · |cffffd100/browz liaison|r · " ..
-    "|cffffd100/browz lien|r (lien de l'addon) · |cffffd100/browz client|r (lien du client pont) · |cffffd100/browz commandes|r · |cffffd100/browz recettes|r · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz suivi|r (composants des commandes) · |cffffd100/browz fenetres|r (replacer les fenêtres) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
+    "|cffffd100/browz lien|r (lien de l'addon) · |cffffd100/browz client|r (lien du client pont) · |cffffd100/browz commandes|r · |cffffd100/browz recettes|r · |cffffd100/browz macro|r · |cffffd100/browz ranger|r (coffre ouvert) · |cffffd100/browz suivi|r (composants des commandes) · |cffffd100/browz fenetres|r (replacer les fenêtres) · |cffffd100/browz synchro|r (comparer ses données avec un autre membre) · |cffffd100/browz pont on|off|r (ce PC envoie à Discord)")
 end
 
 -- Liens à copier (Ctrl+C) : l'addon sur CurseForge (pour les nouveaux membres) et le client pont (GitHub) ----

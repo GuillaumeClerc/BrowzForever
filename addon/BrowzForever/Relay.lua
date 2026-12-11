@@ -9,6 +9,10 @@
 --     (copies relayées « ZR », « ZO », « ZW », « ZC »). Ce que l'arrivant a de plus récent, il le renvoie à la
 --     guilde. Les copies relayées ne vérifient pas l'auteur (il peut être hors ligne) : on fait confiance à ce que
 --     les membres ont vu ; les messages directs, eux, sont vérifiés (voir Requests.lua, Orders.lua…).
+--  Depuis 0.22 : si l'arrivant l'annonce (« g » à la fin de H), tout passe par le canal de guilde au lieu du privé
+--  (« XG » = liste pour l'arrivant, « GG » = ce qu'il demande, réponses en « Z… » à toute la guilde). Plus d'erreur
+--  « Aucun joueur nommé… » s'il se déconnecte, et chaque copie envoyée met aussi à jour les autres membres connectés.
+--  Un membre d'une ancienne version reçoit toujours l'ancien échange en privé.
 local _, BF = ...
 local Relay = {}
 BF.Relay = Relay
@@ -42,6 +46,8 @@ local function lists()
 end
 
 local function clean(k) return (tostring(k):gsub("[,;=~|]", " ")) end
+local function bare(name) return (tostring(name or ""):gsub("%-.*$", "")) end
+local function isMe(name) return bare(name) == bare(BF.MyName()) end
 
 local function digest(list)
   local keys = {}
@@ -97,7 +103,7 @@ BF.OnMessage("H", function(data, sender)
   end
   if not any then return end
   if pending[sender] and pending[sender].timer then pending[sender].timer:Cancel() end
-  local p = { diff = diff }
+  local p = { diff = diff, guild = f[7] == "g" }   -- « g » : l'arrivant sait faire la synchronisation par la guilde
   pending[sender] = p
   local delay = BF.Bridge.IsOn() and (0.5 + math.random()) or (3 + math.random() * 6)
   p.timer = C_Timer.NewTimer(delay, function()
@@ -107,7 +113,8 @@ BF.OnMessage("H", function(data, sender)
     for i in pairs(p.diff) do
       local parts = {}
       for k, e in pairs(L[i]) do parts[#parts + 1] = clean(k) .. "=" .. e.v end
-      BF.Send("X", i .. ";" .. table.concat(parts, ","), "WHISPER", sender)
+      if p.guild then BF.Send("XG", sender .. ";" .. i .. ";" .. table.concat(parts, ","))
+      else BF.Send("X", i .. ";" .. table.concat(parts, ","), "WHISPER", sender) end
     end
   end)
 end)
@@ -125,10 +132,8 @@ BF.OnMessage("Y", function(data)
 end)
 
 -- 3. Je suis l'arrivant : on m'envoie la liste « id = version » d'une liste ------------------------
-BF.OnMessage("X", function(data, sender)
-  local i, body = (data or ""):match("^(%d);(.*)$")
-  i = tonumber(i)
-  if not i or not KIND[i] or not sender then return end
+-- reply(i, want) : comment demander ce qui me manque (en privé à l'ancienne, ou à la guilde)
+local function onList(i, body, reply)
   local theirs = {}
   for k, v in (body or ""):gmatch("([^,=]+)=(%d+)") do theirs[k] = tonumber(v) end
   local mine = lists()[i]
@@ -143,7 +148,21 @@ BF.OnMessage("X", function(data, sender)
   for k, e in pairs(cleaned) do
     if (theirs[k] or -1) < e.v and give < 40 then BF.Send("Z" .. KIND[i], e.data()); give = give + 1 end
   end
-  if #want > 0 then BF.Send("G", i .. ";" .. table.concat(want, ","), "WHISPER", sender) end
+  if #want > 0 then reply(i, table.concat(want, ",")) end
+end
+
+BF.OnMessage("X", function(data, sender)   -- ancien échange, en privé
+  local i, body = (data or ""):match("^(%d);(.*)$")
+  i = tonumber(i)
+  if not i or not KIND[i] or not sender then return end
+  onList(i, body, function(n, ids) BF.Send("G", n .. ";" .. ids, "WHISPER", sender) end)
+end)
+
+BF.OnMessage("XG", function(data, sender)  -- même chose par la guilde : seul l'arrivant visé répond
+  local who, i, body = (data or ""):match("^([^;]+);(%d);(.*)$")
+  i = tonumber(i)
+  if not i or not KIND[i] or not sender or not isMe(who) then return end
+  onList(i, body, function(n, ids) BF.Send("GG", sender .. ";" .. n .. ";" .. ids) end)
 end)
 
 -- l'arrivant demande ce qui lui manque
@@ -158,3 +177,30 @@ BF.OnMessage("G", function(data, sender)
     if e then BF.Send("Z" .. KIND[i], e.data(), "WHISPER", sender) end
   end
 end)
+
+-- même chose par la guilde : seul celui à qui on demande répond, et à toute la guilde (les autres en profitent)
+BF.OnMessage("GG", function(data, sender)
+  local who, i, body = (data or ""):match("^([^;]+);(%d);(.*)$")
+  i = tonumber(i)
+  if not i or not KIND[i] or not sender or not isMe(who) then return end
+  local cleaned = {}
+  for k, e in pairs(lists()[i]) do cleaned[clean(k)] = e end
+  for k in (body or ""):gmatch("[^,]+") do
+    local e = cleaned[k]
+    if e then BF.Send("Z" .. KIND[i], e.data()) end
+  end
+end)
+
+-- « /browz synchro » : un code par liste. Deux membres qui ont les mêmes codes ont exactement les mêmes données.
+local NAMES = { "Demandes", "Commandes", "Recettes", "Fiches" }
+BF.commands["synchro"] = function()
+  local h, L = Relay.Hashes(), lists()
+  local parts = {}
+  for i = 1, #KIND do
+    local n = 0
+    for _ in pairs(L[i]) do n = n + 1 end
+    parts[#parts + 1] = ("%s %d : |cffffd100%s|r"):format(NAMES[i], n, h[i])
+  end
+  BF.Print("Synchro · " .. table.concat(parts, " · ") .. (" · envois en attente : %d"):format(BF.QueueSize()))
+  BF.Print("Compare ces codes avec un autre membre : mêmes codes = mêmes données.")
+end
