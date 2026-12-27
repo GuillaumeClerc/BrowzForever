@@ -53,4 +53,4 @@ programme non signé, clique sur *Informations complémentaires → Exécuter qu
 
 © 2026 Guillaume Clerc (Bellock). Tous droits réservés : usage personnel autorisé, redistribution et réutilisation du code interdites sans accord. Détails dans [LICENSE](LICENSE).
 
-La base des recettes de l'onglet Craft vient de [LibProfessionDB](https://www.curseforge.com/wow/addons/libprofessiondb) (Pimptasty, licence MIT, voir `addon/BrowzForever/LICENCE_ProfessionDB.txt`) : elle est intégrée, rien à installer en plus.
+La base des recettes de l'onglet Craft est régénérée depuis les fichiers du jeu ([wago.tools](https://wago.tools)), à partir de celle de [LibProfessionDB](https://www.curseforge.com/wow/addons/libprofessiondb) (Pimptasty, v1.10.1, licence MIT, voir `addon/BrowzForever/LICENCE_ProfessionDB.txt`) : elle est intégrée, rien à installer en plus.
